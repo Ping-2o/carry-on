@@ -1,12 +1,7 @@
 /*
- * Snapshots.swift — `CarryOnApp --snapshots <dir>` renders every main pane
- * in light and dark appearance from deterministic fixtures and writes PNGs,
- * then exits. Used by .github/workflows/ui-screenshots.yml.
- *
- * The real SwiftUI scene runs (WindowGroup, unified toolbar, sidebar), so the
- * capture shows what users see — including Liquid Glass on macOS 26. Capture
- * goes through the window server first (includes vibrancy/materials), with
- * an AppKit cacheDisplay fallback composited on the window background.
+ * Snapshots.swift — `CarryOnApp --snapshots <dir>` renders every consumer pane
+ * (Studio, Files, Devices, History) plus Onboarding in light and dark appearance
+ * from deterministic fixtures and writes PNGs, then exits.
  */
 
 import AppKit
@@ -14,7 +9,6 @@ import SwiftUI
 
 @MainActor
 enum SnapshotRenderer {
-    /// The output directory when launched with `--snapshots <dir>`.
     static let outputDir: URL? = {
         let args = CommandLine.arguments
         guard let i = args.firstIndex(of: "--snapshots") else { return nil }
@@ -24,12 +18,11 @@ enum SnapshotRenderer {
 
     static var isActive: Bool { outputDir != nil }
 
-    static let panes: [AppState.Pane] = [.home, .studio, .send, .devices, .activity, .demo, .evidence]
+    static let panes: [AppState.Pane] = [.studio, .files, .devices, .history]
     static let size = NSSize(width: 1280, height: 820)
 
     private static var started = false
 
-    /// Called once from the root view's task when snapshot mode is on.
     static func run(app: AppState) async {
         guard let dir = outputDir, !started else { return }
         started = true
@@ -38,10 +31,8 @@ enum SnapshotRenderer {
 
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        await settle(1.5)
-
-        // Populate the engine-backed developer panes with a real local run.
-        await app.runDemo()
+        app.studio.installFixturesIfNeeded()
+        await settle(1.2)
 
         guard let window = mainWindow() else {
             log("error: no main window")
@@ -56,7 +47,7 @@ enum SnapshotRenderer {
             NSApp.appearance = NSAppearance(named: appearance)
             for pane in panes {
                 app.pane = pane
-                await settle(1.0)
+                await settle(0.9)
                 if write(window: window, to: dir.appendingPathComponent("\(slug(pane))-\(suffix).png")) {
                     written += 1
                 }
@@ -71,18 +62,10 @@ enum SnapshotRenderer {
 
     private static func slug(_ pane: AppState.Pane) -> String {
         switch pane {
-        case .home: return "home"
         case .studio: return "studio"
-        case .send: return "send"
+        case .files: return "files"
         case .devices: return "devices"
-        case .activity: return "activity"
-        case .photocraft: return "photocraft"
-        case .demo: return "engine-demo"
-        case .carry: return "transfer-console"
-        case .pairing: return "pairing"
-        case .topology: return "topology"
-        case .sessions: return "lifecycle"
-        case .evidence: return "evidence"
+        case .history: return "history"
         }
     }
 
@@ -97,9 +80,12 @@ enum SnapshotRenderer {
 
     private static func renderOnboarding(dir: URL, appearance: NSAppearance.Name, suffix: String) -> Bool {
         let hosting = NSHostingView(rootView: OnboardingView(onFinish: {}).tint(DS.brand))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 600),
-                              styleMask: [.titled, .fullSizeContentView],
-                              backing: .buffered, defer: false)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 600, height: 560),
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -107,7 +93,7 @@ enum SnapshotRenderer {
         window.contentView = hosting
         window.center()
         window.orderFrontRegardless()
-        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.9))
         let ok = write(window: window, to: dir.appendingPathComponent("onboarding-\(suffix).png"))
         window.orderOut(nil)
         return ok
@@ -132,19 +118,19 @@ enum SnapshotRenderer {
         }
     }
 
-    /// Window-server composite (includes materials and glass). Own windows
-    /// need no Screen Recording permission.
     private static func windowServerImage(_ window: NSWindow) -> CGImage? {
         let id = CGWindowID(window.windowNumber)
-        guard let image = CGWindowListCreateImage(.null, .optionIncludingWindow, id,
-                                                  [.boundsIgnoreFraming, .bestResolution]),
+        guard let image = CGWindowListCreateImage(
+            .null,
+            .optionIncludingWindow,
+            id,
+            [.boundsIgnoreFraming, .bestResolution]
+        ),
               image.width > 64, image.height > 64, !isBlank(image)
         else { return nil }
         return image
     }
 
-    /// AppKit fallback: render the theme frame and composite it over the
-    /// window background (vibrancy may come out transparent offscreen).
     private static func cachedImage(_ window: NSWindow) -> CGImage? {
         guard let view = window.contentView?.superview ?? window.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
@@ -164,13 +150,18 @@ enum SnapshotRenderer {
         return out.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
-    /// True when every sampled pixel is fully transparent or pure black.
     private static func isBlank(_ image: CGImage) -> Bool {
         let w = 32, h = 32
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
-        guard let ctx = CGContext(data: &pixels, width: w, height: h, bitsPerComponent: 8,
-                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: w * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
         else { return false }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         var lit = 0

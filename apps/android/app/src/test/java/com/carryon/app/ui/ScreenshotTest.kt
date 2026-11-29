@@ -1,19 +1,16 @@
 /*
- * ScreenshotTest.kt — renders every production screen (light + dark) on a
+ * ScreenshotTest.kt — renders every consumer screen (light + dark) on a
  * Pixel 7 profile under Robolectric native graphics and records PNGs with
- * Roborazzi into build/outputs/roborazzi/. CI (ui-screenshots.yml) uploads
- * them and publishes a gallery on the PR. Fixtures only — no JNI, no engine.
+ * Roborazzi into build/outputs/roborazzi/. Fixtures only — zero JNI, zero engine.
  */
 package com.carryon.app.ui
 
 import androidx.compose.runtime.Composable
 import com.carryon.app.ui.model.UiFixtures
-import com.carryon.app.ui.screens.ActivityContent
-import com.carryon.app.ui.screens.DetailScaffold
 import com.carryon.app.ui.screens.DevicesContent
-import com.carryon.app.ui.screens.HomeContent
-import com.carryon.app.ui.screens.MoreContent
+import com.carryon.app.ui.screens.HistoryContent
 import com.carryon.app.ui.screens.ReceiveContent
+import com.carryon.app.ui.screens.StudioContent
 import com.carryon.app.ui.theme.CarryOnTheme
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Test
@@ -38,27 +35,35 @@ class ScreenshotTest {
         }
     }
 
-    @Test fun home() = shot("home", TopDest.Home) {
-        HomeContent(UiFixtures.home, onReceive = {}, onDevices = {}, onActivity = {}, onDemo = {})
+    @Test fun studio() = shot("studio", TopDest.Studio) {
+        StudioContent(state = UiFixtures.studio)
     }
 
     @Test fun receiveWaiting() = shot("receive-waiting", TopDest.Receive) {
-        ReceiveContent(UiFixtures.receiveWaiting, onAccept = {}, onRearm = {}, onCopyPin = {}, onOpenConsole = {})
+        ReceiveContent(
+            state = UiFixtures.receiveWaiting,
+            onAccept = {},
+            onRearm = {},
+            onCopyPin = {},
+            onPair = {},
+        )
     }
 
     @Test fun receiveDone() = shot("receive-done", TopDest.Receive) {
-        ReceiveContent(UiFixtures.receiveDone, onAccept = {}, onRearm = {}, onCopyPin = {}, onOpenConsole = {})
+        ReceiveContent(
+            state = UiFixtures.receiveDone,
+            onAccept = {},
+            onRearm = {},
+            onCopyPin = {},
+            onPair = {},
+        )
     }
 
     @Test fun devices() = shot("devices", TopDest.Devices) {
-        DevicesContent(UiFixtures.devices, onPair = {}, onRevoke = {})
+        DevicesContent(state = UiFixtures.devices, onPair = {}, onRevoke = {})
     }
 
-    @Test fun more() = shot("more", TopDest.More) {
-        MoreContent(onOpen = {}, versionName = "0.1.0")
-    }
-
-    @Test fun activity() = shot("activity", TopDest.More) {
-        DetailScaffold("Activity", onBack = {}) { ActivityContent(UiFixtures.activity) }
+    @Test fun history() = shot("history", TopDest.History) {
+        HistoryContent(items = UiFixtures.activity, onOpenStudio = {})
     }
 }

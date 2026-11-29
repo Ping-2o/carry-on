@@ -1,7 +1,8 @@
 /*
- * ActivityView.swift — everything you carried: sent, received, prepared and
- * demo sessions, filterable. §16.2 state names are shown verbatim next to a
- * plain-language explanation (claim-label law: never the bare word "Ready").
+ * ActivityView.swift — "History" tab: clean, human-readable timeline of
+ * completed Studio hand-offs and sent files.
+ *
+ * Zero raw state-machine jargon or developer legends.
  */
 
 import CarryOnKit
@@ -14,19 +15,17 @@ struct ActivityView: View {
 
     enum Filter: String, CaseIterable, Identifiable {
         case all = "All"
-        case transfers = "Transfers"
-        case prepared = "Prepared"
-        case demo = "Demo"
+        case studio = "Studio"
+        case files = "Files"
         var id: String { rawValue }
     }
 
-    private func matches(_ item: SessionItem) -> Bool {
+    private func matches(_ item: RelayHistoryItem) -> Bool {
         let byFilter: Bool
         switch filter {
         case .all: byFilter = true
-        case .transfers: byFilter = item.role == .sent || item.role == .received
-        case .prepared: byFilter = item.role == .prepared
-        case .demo: byFilter = item.role == .demoSource || item.role == .demoDestination
+        case .studio: byFilter = item.category == .studio
+        case .files: byFilter = item.category == .file
         }
         guard byFilter else { return false }
         guard !query.isEmpty else { return true }
@@ -35,92 +34,102 @@ struct ActivityView: View {
     }
 
     var body: some View {
-        let all = app.sessionItems
+        let all = app.historyItems
         let items = all.filter(matches)
 
         PageScroll {
-            PageHeader("Activity",
-                       subtitle: "Files and sessions you carried between devices.",
-                       systemImage: "clock.arrow.circlepath") {
+            PageHeader(
+                "History",
+                subtitle: "Canvases and files you've passed between devices.",
+                systemImage: "clock"
+            ) {
                 Picker("Filter", selection: $filter) {
-                    ForEach(Filter.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(Filter.allCases) { f in
+                        Text(f.rawValue).tag(f)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 320)
+                .frame(width: 240)
             }
 
-            HStack(spacing: DS.Space.m) {
-                MetricTile(title: "Opened on another device",
-                           value: "\(all.filter { $0.state == .actionReady || $0.state == .readOnlyActive }.count)",
-                           systemImage: "checkmark.seal", tone: .success)
-                MetricTile(title: "Waiting to send",
-                           value: "\(all.filter { $0.state == .cutSealed }.count)",
-                           systemImage: "shippingbox", tone: .info)
-                MetricTile(title: "Failed or inconclusive",
-                           value: "\(all.filter { $0.state == .failed || $0.state == .inconclusive }.count)",
-                           systemImage: "exclamationmark.triangle", tone: .warning)
-            }
-
-            Card(padding: DS.Space.s) {
+            Card(padding: DS.Space.m) {
                 if items.isEmpty {
-                    EmptyStateView(all.isEmpty ? "No activity yet" : "No matches",
-                                   message: all.isEmpty
-                                       ? "Send a file or run the engine demo — sessions appear here with their exact state."
-                                       : "Try a different filter or search.",
-                                   systemImage: all.isEmpty ? "tray" : "magnifyingglass") {
+                    EmptyStateView(
+                        all.isEmpty ? "Your relay log is quiet" : "No matching relays",
+                        message: all.isEmpty
+                            ? "Canvases and files you hand off between your Mac and phone will appear here."
+                            : "Try a different filter or search phrase.",
+                        systemImage: all.isEmpty ? "clock" : "magnifyingglass"
+                    ) {
                         if all.isEmpty {
-                            Button("Send a File…") { app.pane = .send }
+                            Button {
+                                app.pane = .studio
+                            } label: {
+                                Label("Open Studio", systemImage: "scribble.variable")
+                            }
+                            .primaryActionStyle()
                         }
                     }
                 } else {
                     VStack(spacing: 0) {
                         ForEach(items) { item in
-                            HStack(alignment: .center) {
-                                SessionRow(item: item)
+                            HistoryRow(item: item)
+                                .padding(.horizontal, DS.Space.s)
+                            if item.id != items.last?.id {
+                                Divider().padding(.leading, 56)
                             }
-                            .padding(.horizontal, DS.Space.s)
-                            .help(item.state.explanation)
-                            if item.id != items.last?.id { Divider().padding(.leading, 54) }
                         }
                     }
                 }
             }
-
-            StateLegend()
         }
-        .navigationTitle("Activity")
-        .searchable(text: $query, placement: .toolbar, prompt: "Search activity")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    app.newSession()
-                } label: {
-                    Label("New Session", systemImage: "plus")
-                }
-                .disabled(app.demo.running)
-                .help("Reset the demo session (⌘N)")
-            }
-        }
+        .navigationTitle("History")
+        .searchable(text: $query, placement: .toolbar, prompt: "Search history")
     }
 }
 
-/// Explains the §16.2 lifecycle names users will see in pills.
-private struct StateLegend: View {
-    private let states: [SessionState] = [.cutSealed, .importing, .actionReady, .readOnlyActive, .failed, .inconclusive]
+private struct HistoryRow: View {
+    let item: RelayHistoryItem
 
     var body: some View {
-        TechnicalDetails("What do the states mean?") {
-            Grid(alignment: .leading, horizontalSpacing: DS.Space.m, verticalSpacing: DS.Space.s) {
-                ForEach(states, id: \.self) { s in
-                    GridRow {
-                        StatusPill(text: s.rawValue, tone: s.tone)
-                        Text(s.explanation)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
+        HStack(spacing: DS.Space.m) {
+            Image(systemName: item.iconSymbol)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(item.category == .studio ? DS.brand : DS.inkPrimary)
+                .frame(width: 38, height: 38)
+                .background(
+                    item.category == .studio ? DS.brand.opacity(0.11) : DS.secondarySurface,
+                    in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DS.inkPrimary)
+                    .lineLimit(1)
+                Text(item.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(DS.inkSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: DS.Space.s)
+
+            VStack(alignment: .trailing, spacing: 3) {
+                StatusPill(
+                    text: item.outcome.label,
+                    systemImage: item.outcome.symbol,
+                    tone: item.outcome.tone
+                )
+                if let when = item.when {
+                    Text(when, format: .relative(presentation: .named))
+                        .font(.caption2)
+                        .foregroundStyle(DS.inkSecondary)
                 }
             }
         }
+        .padding(.vertical, DS.Space.s)
+        .accessibilityElement(children: .combine)
     }
 }

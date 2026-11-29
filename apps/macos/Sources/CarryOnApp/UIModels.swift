@@ -1,10 +1,8 @@
 /*
- * UIModels.swift — presentation models for the redesigned panes.
+ * UIModels.swift — clean consumer presentation models for Carry-On on macOS.
  *
- * Screens render these value types instead of reaching into engine models, so
- * the same views can be driven by live state or by deterministic fixtures
- * (the `--snapshots` renderer used by CI screenshots). Live derivation is a
- * pure read of AppState — no engine call happens here.
+ * Views read these value types so both live engine state and deterministic
+ * `--snapshots` UI fixtures render through the exact same SwiftUI hierarchy.
  */
 
 import AppKit
@@ -28,7 +26,6 @@ struct DeviceItem: Identifiable, Hashable {
             }
         }
 
-        /// Best-effort guess from a human device name (trust records carry no class).
         init(guessingFrom name: String) {
             let n = name.lowercased()
             if n.contains("pixel") || n.contains("phone") || n.contains("galaxy") || n.contains("android") {
@@ -51,7 +48,7 @@ struct DeviceItem: Identifiable, Hashable {
         var title: String {
             switch self {
             case .nearby: return "Nearby"
-            case .paired: return "Paired"
+            case .paired: return "Trusted"
             case .revoked: return "Revoked"
             case .thisDevice: return "This Mac"
             }
@@ -62,7 +59,7 @@ struct DeviceItem: Identifiable, Hashable {
             case .nearby: return "wifi"
             case .paired: return "checkmark.shield.fill"
             case .revoked: return "xmark.shield"
-            case .thisDevice: return "person.crop.circle"
+            case .thisDevice: return "laptopcomputer"
             }
         }
 
@@ -81,9 +78,7 @@ struct DeviceItem: Identifiable, Hashable {
     let kind: Kind
     let detail: String
     let status: Status
-    /// host:port when the device is reachable (discovered); nil otherwise.
     let address: String?
-    /// Truncated public pin for paired devices.
     var pin: String?
 
     var symbol: String {
@@ -97,19 +92,47 @@ struct DeviceItem: Identifiable, Hashable {
     }
 }
 
-// MARK: - Sessions
+// MARK: - Relay History
 
-struct SessionItem: Identifiable, Hashable {
-    enum Role: Hashable {
-        case sent, received, prepared, demoSource, demoDestination
+struct RelayHistoryItem: Identifiable, Hashable {
+    enum Category: Hashable {
+        case studio
+        case file
+    }
 
-        var title: String {
+    enum Outcome: Hashable {
+        case sent
+        case received
+        case localPreview
+        case prepared
+        case failed
+
+        var label: String {
             switch self {
             case .sent: return "Sent"
             case .received: return "Received"
-            case .prepared: return "Prepared"
-            case .demoSource: return "Demo · source"
-            case .demoDestination: return "Demo · destination"
+            case .localPreview: return "Local Preview"
+            case .prepared: return "Ready to Send"
+            case .failed: return "Couldn't Complete"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .sent: return "arrow.up.right"
+            case .received: return "arrow.down.left"
+            case .localPreview: return "arrow.triangle.2.circlepath"
+            case .prepared: return "doc.badge.clock"
+            case .failed: return "exclamationmark.triangle"
+            }
+        }
+
+        var tone: StatusTone {
+            switch self {
+            case .sent, .received: return .success
+            case .localPreview: return .warning
+            case .prepared: return .info
+            case .failed: return .danger
             }
         }
     }
@@ -117,56 +140,26 @@ struct SessionItem: Identifiable, Hashable {
     let id: String
     let title: String
     let subtitle: String
-    let state: SessionState
-    let role: Role
+    let category: Category
+    let outcome: Outcome
     var when: Date?
 
-    var tone: StatusTone { state.tone }
-    var symbol: String {
-        switch role {
-        case .sent: return "paperplane.fill"
-        case .received: return "tray.and.arrow.down.fill"
-        case .prepared: return "shippingbox.fill"
-        case .demoSource, .demoDestination: return "play.rectangle.fill"
+    var iconSymbol: String {
+        switch category {
+        case .studio: return "scribble.variable"
+        case .file: return "doc.fill"
         }
     }
 }
 
-extension SessionState {
-    /// Human explanation shown next to the verbatim §16.2 state name.
-    var explanation: String {
-        switch self {
-        case .idle: return "Not started"
-        case .preparing: return "Sealing a cut of the session"
-        case .cutProposed: return "Cut proposed, waiting for seal"
-        case .cutSealed: return "Sealed and ready to transfer"
-        case .importing: return "Arriving on the other device"
-        case .actionReady: return "Opened on the other device"
-        case .readOnlyActive: return "Open read-only on the other device"
-        case .failed: return "Transfer failed — nothing was opened"
-        case .inconclusive: return "Outcome could not be verified"
-        case .aborted: return "Cancelled"
-        }
-    }
-
-    var tone: StatusTone {
-        switch self {
-        case .actionReady, .readOnlyActive: return .success
-        case .cutSealed, .importing, .preparing, .cutProposed: return .info
-        case .failed: return .danger
-        case .inconclusive, .aborted: return .warning
-        case .idle: return .neutral
-        }
-    }
-}
-
-// MARK: - Send flow
+// MARK: - File Relay Presentation
 
 struct PreparedItem: Identifiable, Hashable {
     let id: UUID
     let fileName: String
     let detail: String
-    let state: SessionState
+    let statusLabel: String
+    let statusTone: StatusTone
 }
 
 struct SendPresentation {
@@ -185,9 +178,7 @@ struct SendPresentation {
     var bytesReceived: UInt64 = 0
     var elapsedMS: Double?
     var verified: Bool?
-    var legsUsed: Int?
-    var opened: StageOutcome?
-    var carried: StageOutcome?
+    var openedOnDevice: Bool = false
     var evidenceClass: String?
     var error: String?
     var canPrepare = false
@@ -199,39 +190,16 @@ struct SendPresentation {
 
     var destinationName: String {
         if let d = selectedDevice { return d.name }
-        return receiverAddress.isEmpty ? "No device selected" : receiverAddress
+        return receiverAddress.isEmpty ? "Nearby Device" : receiverAddress
     }
 
-    var steps: [FlowStep] {
-        let fileDone = fileName != nil
-        let preparedDone = selectedPreparedID != nil
-        let deviceDone = !receiverAddress.isEmpty
-        let sentDone = verified == true
-        let openedDone: Bool = {
-            if case .ok = opened { return true }
-            return false
-        }()
-        let failed = error != nil
-        func state(_ done: Bool, active: Bool) -> FlowStepState {
-            done ? .done : (active ? .active : .pending)
-        }
-        return [
-            FlowStep(id: 0, title: "File", systemImage: "doc", state: state(fileDone, active: !fileDone)),
-            FlowStep(id: 1, title: "Prepare", systemImage: "shippingbox",
-                     state: state(preparedDone, active: fileDone && !preparedDone)),
-            FlowStep(id: 2, title: "Device", systemImage: "laptopcomputer.and.iphone",
-                     state: state(deviceDone, active: preparedDone && !deviceDone)),
-            FlowStep(id: 3, title: "Send", systemImage: "paperplane",
-                     state: failed ? .failed : state(sentDone, active: preparedDone && deviceDone && !sentDone)),
-            FlowStep(id: 4, title: "Opened", systemImage: "checkmark.seal",
-                     state: state(openedDone, active: sentDone && !openedDone)),
-        ]
+    var hasDestination: Bool {
+        selectedDevice != nil || !receiverAddress.isEmpty
     }
 }
 
-// MARK: - Fixtures (snapshot renderer)
+// MARK: - Deterministic Fixtures (Snapshot Renderer)
 
-/// Deterministic presentation data for CI screenshots. Inactive in normal runs.
 @MainActor
 enum UIFixtures {
     static var isActive = false
@@ -239,43 +207,98 @@ enum UIFixtures {
     static var localPin = "7f3a9c21d04e…"
     static var nearby: [DeviceItem] = []
     static var paired: [DeviceItem] = []
-    static var sessions: [SessionItem] = []
+    static var history: [RelayHistoryItem] = []
     static var send = SendPresentation()
 
     static func install() {
         isActive = true
         let now = Date()
         nearby = [
-            DeviceItem(id: "n1", name: "Pixel 9 Pro", kind: .phone, detail: "192.168.1.24:47110 · Android",
-                       status: .nearby, address: "192.168.1.24:47110"),
-            DeviceItem(id: "n2", name: "Galaxy Tab S10", kind: .tablet, detail: "192.168.1.31:47110 · Android",
-                       status: .nearby, address: "192.168.1.31:47110"),
+            DeviceItem(
+                id: "n1",
+                name: "Pixel 9 Pro",
+                kind: .phone,
+                detail: "Android · Same Wi-Fi",
+                status: .nearby,
+                address: "192.168.1.24:47110"
+            ),
+            DeviceItem(
+                id: "n2",
+                name: "Galaxy Tab S10",
+                kind: .tablet,
+                detail: "Android · Same Wi-Fi",
+                status: .nearby,
+                address: "192.168.1.31:47110"
+            ),
         ]
         paired = [
-            DeviceItem(id: "p1", name: "Pixel 9 Pro", kind: .phone, detail: "Paired 3 Nov 2026 · generation 2",
-                       status: .paired, address: nil, pin: "c41e0b9a77d2…"),
-            DeviceItem(id: "p2", name: "Mac mini (Office)", kind: .desktop, detail: "Paired 28 Oct 2026 · generation 1",
-                       status: .paired, address: nil, pin: "09ab44f1c3e8…"),
-            DeviceItem(id: "p3", name: "Old Nexus", kind: .phone, detail: "Revoked 12 Oct 2026",
-                       status: .revoked, address: nil, pin: "5d0e81aa2b6f…"),
+            DeviceItem(
+                id: "p1",
+                name: "Pixel 9 Pro",
+                kind: .phone,
+                detail: "Paired 3 Nov 2026",
+                status: .paired,
+                address: nil,
+                pin: "c41e0b9a77d2…"
+            ),
+            DeviceItem(
+                id: "p2",
+                name: "Mac mini (Studio)",
+                kind: .desktop,
+                detail: "Paired 28 Oct 2026",
+                status: .paired,
+                address: nil,
+                pin: "09ab44f1c3e8…"
+            ),
         ]
-        sessions = [
-            SessionItem(id: "s1", title: "Quarterly-plan.key", subtitle: "To Pixel 9 Pro · 4.8 MB · verified",
-                        state: .actionReady, role: .sent, when: now.addingTimeInterval(-6 * 60)),
-            SessionItem(id: "s2", title: "Field-notes.md", subtitle: "Sealed cut #3 · waiting for a device",
-                        state: .cutSealed, role: .prepared, when: now.addingTimeInterval(-42 * 60)),
-            SessionItem(id: "s3", title: "Kiwix · wikipedia_en_top", subtitle: "From Galaxy Tab S10 · read-only",
-                        state: .readOnlyActive, role: .received, when: now.addingTimeInterval(-3 * 3600)),
-            SessionItem(id: "s4", title: "Poster-draft.psd", subtitle: "To Mac mini (Office) · integrity check refused",
-                        state: .failed, role: .sent, when: now.addingTimeInterval(-26 * 3600)),
+        history = [
+            RelayHistoryItem(
+                id: "h1",
+                title: "Cabin Floorplan Sketch",
+                subtitle: "From Pixel 9 Pro · 138 ms · 12 KB",
+                category: .studio,
+                outcome: .received,
+                when: now.addingTimeInterval(-3 * 60)
+            ),
+            RelayHistoryItem(
+                id: "h2",
+                title: "Quarterly-plan.key",
+                subtitle: "To Pixel 9 Pro · 4.8 MB · Opened on device",
+                category: .file,
+                outcome: .sent,
+                when: now.addingTimeInterval(-18 * 60)
+            ),
+            RelayHistoryItem(
+                id: "h3",
+                title: "Weekend Wireframes",
+                subtitle: "To Galaxy Tab S10 · 112 ms · 9 KB",
+                category: .studio,
+                outcome: .sent,
+                when: now.addingTimeInterval(-2 * 3600)
+            ),
+            RelayHistoryItem(
+                id: "h4",
+                title: "Reference-photos.jpg",
+                subtitle: "To Pixel 9 Pro · 2.1 MB · Opened in Gallery",
+                category: .file,
+                outcome: .sent,
+                when: now.addingTimeInterval(-5 * 3600)
+            ),
         ]
         let prepID = UUID(uuidString: "8B0C6C55-1F7C-4B52-9E0A-3E7C2B0D9A11")!
         send = SendPresentation(
             fileName: "Quarterly-plan.key",
             fileDetail: "Keynote presentation · 4.8 MB",
             filePath: "~/Documents/Quarterly-plan.key",
-            prepared: [PreparedItem(id: prepID, fileName: "Quarterly-plan.key", detail: "Cut #1 · 4.8 MB",
-                                    state: .cutSealed)],
+            prepared: [
+                PreparedItem(
+                    id: prepID,
+                    fileName: "Quarterly-plan.key",
+                    detail: "4.8 MB",
+                    statusLabel: "Ready",
+                    statusTone: .info
+                ),
+            ],
             selectedPreparedID: prepID,
             devices: nearby,
             receiverAddress: "192.168.1.24:47110",
@@ -287,17 +310,16 @@ enum UIFixtures {
             bytesReceived: 5_033_165,
             elapsedMS: 412,
             verified: true,
-            legsUsed: 1,
-            opened: .ok,
-            carried: .ok,
+            openedOnDevice: true,
             evidenceClass: "physical",
             error: nil,
             canPrepare: true,
-            canSend: true)
+            canSend: true
+        )
     }
 }
 
-// MARK: - Live derivation
+// MARK: - Live AppState Derivation
 
 extension AppState {
     var localDeviceName: String {
@@ -311,47 +333,104 @@ extension AppState {
     var nearbyDevices: [DeviceItem] {
         if UIFixtures.isActive { return UIFixtures.nearby }
         return discovery.peers.map { peer in
-            DeviceItem(id: peer.id,
-                       name: DeviceItem.displayName(fromInstance: peer.instanceName),
-                       kind: DeviceItem.Kind(deviceClass: peer.txt.device_class),
-                       detail: "\(peer.address) · \(peer.txt.device_class)",
-                       status: .nearby,
-                       address: peer.address)
+            let kind = DeviceItem.Kind(deviceClass: peer.txt.device_class)
+            let kindLabel: String = {
+                switch kind {
+                case .phone: return "Phone"
+                case .tablet: return "Tablet"
+                case .laptop: return "Laptop"
+                case .desktop: return "Desktop"
+                case .unknown: return "Device"
+                }
+            }()
+            return DeviceItem(
+                id: peer.id,
+                name: DeviceItem.displayName(fromInstance: peer.instanceName),
+                kind: kind,
+                detail: "\(kindLabel) · Same Wi-Fi",
+                status: .nearby,
+                address: peer.address
+            )
         }
     }
 
     var pairedDevices: [DeviceItem] {
         if UIFixtures.isActive { return UIFixtures.paired }
         return topology.records.map { r in
-            DeviceItem(id: r.pin_hex,
-                       name: r.device_name,
-                       kind: DeviceItem.Kind(guessingFrom: r.device_name),
-                       detail: r.revoked ? "Revoked" : "Paired \(DeviceItem.friendlyDate(r.paired_utc)) · generation \(r.trust_generation)",
-                       status: r.revoked ? .revoked : .paired,
-                       address: nil,
-                       pin: r.truncatedPin)
+            DeviceItem(
+                id: r.pin_hex,
+                name: r.device_name,
+                kind: DeviceItem.Kind(guessingFrom: r.device_name),
+                detail: r.revoked ? "Revoked" : "Paired \(DeviceItem.friendlyDate(r.paired_utc))",
+                status: r.revoked ? .revoked : .paired,
+                address: nil,
+                pin: r.truncatedPin
+            )
         }
     }
 
-    var sessionItems: [SessionItem] {
-        if UIFixtures.isActive { return UIFixtures.sessions }
-        var items: [SessionItem] = carry.armedSessions.map { s in
-            SessionItem(id: s.id.uuidString,
-                        title: s.title,
-                        subtitle: s.subtitle,
-                        state: s.state,
-                        role: s.servedResult == nil ? .prepared : .sent,
-                        when: s.preparedAt)
+    /// Unified consumer timeline of Studio hand-offs and sent files, newest first.
+    var historyItems: [RelayHistoryItem] {
+        if UIFixtures.isActive { return UIFixtures.history }
+
+        var items: [RelayHistoryItem] = []
+
+        for r in studio.receiptHistory {
+            let outcome: RelayHistoryItem.Outcome
+            let subtitle: String
+            let timing = CarryFormat.milliseconds(r.elapsedMS)
+            let size = CarryFormat.bytes(r.totalBytes)
+            switch r.direction {
+            case .sent:
+                outcome = r.verifyOK ? .sent : .failed
+                subtitle = "To \(r.peerName) · \(timing) · \(size)"
+            case .received:
+                outcome = r.verifyOK ? .received : .failed
+                subtitle = "From \(r.peerName) · \(timing) · \(size)"
+            case .localLoopback:
+                outcome = r.verifyOK ? .localPreview : .failed
+                subtitle = "On this Mac · \(timing) · \(size)"
+            }
+            items.append(
+                RelayHistoryItem(
+                    id: "studio-\(r.id.uuidString)",
+                    title: studio.document.title.isEmpty ? "Studio Canvas" : studio.document.title,
+                    subtitle: subtitle,
+                    category: .studio,
+                    outcome: outcome,
+                    when: r.timestamp
+                )
+            )
         }
-        items += demo.sourceSessions.map { s in
-            SessionItem(id: "src-" + s.id, title: "Demo session", subtitle: s.id,
-                        state: s.state, role: .demoSource, when: nil)
+
+        for s in carry.armedSessions {
+            let outcome: RelayHistoryItem.Outcome
+            let subtitle: String
+            switch s.state {
+            case .actionReady, .readOnlyActive:
+                outcome = .sent
+                let dest = s.destinationName ?? "nearby device"
+                subtitle = "To \(dest) · \(s.subtitle) · Opened on device"
+            case .failed, .inconclusive, .aborted:
+                outcome = .failed
+                subtitle = "\(s.subtitle) · Transfer did not finish"
+            default:
+                outcome = .prepared
+                subtitle = "\(s.subtitle) · Ready to send"
+            }
+            items.append(
+                RelayHistoryItem(
+                    id: "file-\(s.id.uuidString)",
+                    title: s.title,
+                    subtitle: subtitle,
+                    category: .file,
+                    outcome: outcome,
+                    when: s.preparedAt
+                )
+            )
         }
-        items += demo.destSessions.map { s in
-            SessionItem(id: "dst-" + s.id, title: "Demo session", subtitle: s.id,
-                        state: s.state, role: .demoDestination, when: nil)
-        }
-        return items
+
+        return items.sorted { ($0.when ?? .distantPast) > ($1.when ?? .distantPast) }
     }
 
     var sendPresentation: SendPresentation {
@@ -366,8 +445,22 @@ extension AppState {
             let kind = values?.localizedTypeDescription
             p.fileDetail = [kind, CarryFormat.bytes(UInt64(max(size, 0)))].compactMap { $0 }.joined(separator: " · ")
         }
-        p.prepared = c.armedSessions.map {
-            PreparedItem(id: $0.id, fileName: $0.title, detail: $0.subtitle, state: $0.state)
+        p.prepared = c.armedSessions.map { s in
+            let (label, tone): (String, StatusTone) = {
+                switch s.state {
+                case .actionReady, .readOnlyActive: return ("Sent", .success)
+                case .importing: return ("Sending…", .info)
+                case .failed, .inconclusive, .aborted: return ("Failed", .danger)
+                default: return ("Ready", .info)
+                }
+            }()
+            return PreparedItem(
+                id: s.id,
+                fileName: s.title,
+                detail: s.subtitle,
+                statusLabel: label,
+                statusTone: tone
+            )
         }
         p.selectedPreparedID = c.selectedArmedID
         p.devices = nearbyDevices
@@ -381,10 +474,10 @@ extension AppState {
         if let r = c.lastResult {
             p.elapsedMS = r.elapsedMS
             p.verified = r.verifyOK
-            p.legsUsed = Int(r.serveLegsUsed)
         }
-        p.carried = c.ladderStates[.l0Carry]
-        p.opened = c.ladderStates[.l1Open]
+        if case .ok? = c.ladderStates[.l1Open] {
+            p.openedOnDevice = true
+        }
         p.evidenceClass = c.evidenceClass
         p.error = c.lastError
         p.canPrepare = c.prepareValid && !c.preparing && !c.running

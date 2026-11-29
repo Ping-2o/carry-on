@@ -1,8 +1,8 @@
 /*
  * UiModels.kt — app-level, presentation-only models. Screens are stateless
  * `XContent(state, callbacks)` composables over these, so they render the same
- * from live engine state (mappers below) and from deterministic fixtures
- * (Roborazzi screenshots, previews). Nothing here touches JNI.
+ * from live engine state (MainRoutes.kt) and from deterministic fixtures
+ * (Roborazzi screenshots, previews). Zero `dev.carryon.kit.*` JNI imports.
  */
 package com.carryon.app.ui.model
 
@@ -13,6 +13,15 @@ import androidx.compose.material.icons.outlined.Laptop
 import androidx.compose.material.icons.outlined.PhoneAndroid
 import androidx.compose.material.icons.outlined.TabletAndroid
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.carryon.app.studio.CanvasDocument
+import com.carryon.app.studio.CanvasPoint
+import com.carryon.app.studio.CanvasStroke
+import com.carryon.app.studio.StudioAuthority
+import com.carryon.app.studio.StudioPeerOption
+import com.carryon.app.studio.StudioTool
+import com.carryon.app.studio.StudioToolKind
+import com.carryon.app.studio.StudioTransferPhase
+import com.carryon.app.studio.StudioUiState
 
 enum class Tone { Neutral, Info, Success, Warning, Danger }
 
@@ -48,8 +57,8 @@ enum class DeviceKind(val icon: ImageVector) {
 enum class DeviceStatus(val label: String, val tone: Tone) {
     Nearby("Nearby", Tone.Info),
     Paired("Trusted", Tone.Success),
-    Revoked("Revoked", Tone.Danger),
-    ThisDevice("This device", Tone.Neutral),
+    Revoked("Removed", Tone.Danger),
+    ThisDevice("This phone", Tone.Neutral),
 }
 
 data class DeviceUi(
@@ -65,14 +74,14 @@ enum class ActivityRole(val label: String) {
     Received("Received"),
     Sent("Sent"),
     Prepared("Prepared"),
-    Demo("Demo"),
+    Demo("Local"),
 }
 
 data class ActivityUi(
     val id: String,
     val title: String,
     val subtitle: String,
-    /** Exact engine state string (never the bare word "Ready"). */
+    /** Internal engine state string mapped to human copy via [SessionStates]. */
     val state: String,
     val role: ActivityRole,
     val whenLabel: String = "",
@@ -81,19 +90,19 @@ data class ActivityUi(
     val tone: Tone get() = SessionStates.tone(state)
 }
 
-/** Human wording for the exact §16.2 session states. */
+/** Calm, human product wording for session states. */
 object SessionStates {
     fun label(state: String): String = when (state) {
-        "Idle" -> "Idle"
-        "Preparing" -> "Preparing"
-        "CutProposed" -> "Cut proposed"
-        "CutSealed" -> "Sealed"
-        "Importing" -> "Importing"
-        "ActionReady" -> "Action ready"
-        "ReadOnlyActive" -> "Read-only"
-        "Failed" -> "Failed"
-        "Inconclusive" -> "Inconclusive"
-        "Aborted" -> "Aborted"
+        "Idle" -> "Ready"
+        "Preparing" -> "Getting ready"
+        "CutProposed" -> "Almost ready"
+        "CutSealed" -> "Ready to pass"
+        "Importing" -> "Receiving"
+        "ActionReady" -> "Opened"
+        "ReadOnlyActive" -> "Viewing"
+        "Failed" -> "Stopped"
+        "Inconclusive" -> "Unconfirmed"
+        "Aborted" -> "Canceled"
         else -> state
     }
 
@@ -106,34 +115,19 @@ object SessionStates {
     }
 
     fun explanation(state: String): String = when (state) {
-        "Idle" -> "Nothing in flight."
-        "Preparing" -> "Capturing a consistent snapshot of the item."
-        "CutProposed" -> "A snapshot is proposed and waiting to be sealed."
-        "CutSealed" -> "Sealed and ready to be carried."
-        "Importing" -> "Receiving and verifying the bytes."
-        "ActionReady" -> "Verified and handed to the app that opens it."
-        "ReadOnlyActive" -> "Verified; opened read-only."
-        "Failed" -> "Stopped safely. Nothing was opened."
-        "Inconclusive" -> "Could not prove the outcome either way."
-        "Aborted" -> "Cancelled before anything was opened."
+        "Idle" -> "Ready whenever you are."
+        "Preparing" -> "Packaging your latest changes."
+        "CutProposed" -> "Wrapping up before handoff."
+        "CutSealed" -> "Ready to pick up on another device."
+        "Importing" -> "Receiving and checking every byte."
+        "ActionReady" -> "Verified and opened right where you left off."
+        "ReadOnlyActive" -> "Verified and ready to view."
+        "Failed" -> "Stopped safely — nothing was opened."
+        "Inconclusive" -> "Couldn't confirm whether the transfer finished."
+        "Aborted" -> "Canceled before anything was opened."
         else -> ""
     }
-
-    val ALL = listOf(
-        "Idle", "Preparing", "CutProposed", "CutSealed", "Importing",
-        "ActionReady", "ReadOnlyActive", "Failed", "Inconclusive", "Aborted",
-    )
 }
-
-data class HomeUiState(
-    val deviceName: String,
-    val shortPin: String,
-    val receiving: Boolean,
-    val nearby: List<DeviceUi>,
-    val trustedCount: Int,
-    val recent: List<ActivityUi>,
-    val transfersToday: Int,
-)
 
 enum class ReceivePhase { Arming, Waiting, Receiving, Done, Failed }
 
@@ -174,47 +168,121 @@ fun formatBytes(bytes: Long): String {
 fun formatMs(ms: Long): String =
     if (ms < 1000) "$ms ms" else String.format(java.util.Locale.US, "%.1f s", ms / 1000.0)
 
-/** Deterministic fixtures for screenshots and previews. */
+/** Deterministic fixtures for Roborazzi screenshots and Compose previews (zero JNI). */
 object UiFixtures {
     val thisPhone = DeviceUi(
-        id = "self", name = "Pixel 9 Pro", kind = DeviceKind.Phone,
-        detail = "Pin 7f3a9c21… · Android 15", status = DeviceStatus.ThisDevice,
+        id = "self",
+        name = "Pixel 9 Pro",
+        kind = DeviceKind.Phone,
+        detail = "Android 15 · Ready on Wi-Fi",
+        status = DeviceStatus.ThisDevice,
         address = "192.168.1.42:47021",
     )
 
     val nearby = listOf(
-        DeviceUi("n1", "MacBook Pro (Studio)", DeviceKind.Laptop, "Pairing required · just now", DeviceStatus.Nearby, "192.168.1.20:47100"),
-        DeviceUi("n2", "Galaxy Tab S10", DeviceKind.Tablet, "Trusted · 2 min ago", DeviceStatus.Nearby, "192.168.1.31:47100"),
+        DeviceUi(
+            id = "n1",
+            name = "MacBook Pro",
+            kind = DeviceKind.Laptop,
+            detail = "On your Wi-Fi · Ready",
+            status = DeviceStatus.Nearby,
+            address = "192.168.1.20:47100",
+        ),
+        DeviceUi(
+            id = "n2",
+            name = "Mac mini",
+            kind = DeviceKind.Desktop,
+            detail = "On your Wi-Fi · Pair to connect",
+            status = DeviceStatus.Nearby,
+            address = "192.168.1.31:47100",
+        ),
     )
 
     val trusted = listOf(
-        DeviceUi("t1", "MacBook Pro (Studio)", DeviceKind.Laptop, "Paired 6 Nov 2026 · gen 1", DeviceStatus.Paired),
-        DeviceUi("t2", "Mac mini (Office)", DeviceKind.Desktop, "Paired 2 Nov 2026 · gen 2", DeviceStatus.Paired),
-        DeviceUi("t3", "Old Nexus", DeviceKind.Phone, "Revoked 28 Oct 2026", DeviceStatus.Revoked),
+        DeviceUi("t1", "MacBook Pro", DeviceKind.Laptop, "Paired · Ready for one-tap handoff", DeviceStatus.Paired),
+        DeviceUi("t2", "Mac mini", DeviceKind.Desktop, "Paired · Ready for one-tap handoff", DeviceStatus.Paired),
     )
 
     val activity = listOf(
-        ActivityUi("a1", "Quarterly-plan.key", "From MacBook Pro · 4.8 MB · 412 ms", "ActionReady", ActivityRole.Received, "Today 21:14"),
-        ActivityUi("a2", "Site-photos.zip", "From Mac mini · 12.1 MB", "ReadOnlyActive", ActivityRole.Received, "Today 18:02"),
-        ActivityUi("a3", "Editor session", "Loopback demo · cut 3", "CutSealed", ActivityRole.Demo, "Yesterday"),
-        ActivityUi("a4", "Contract-draft.pdf", "Integrity check refused the bytes", "Failed", ActivityRole.Received, "6 Nov"),
+        ActivityUi("a1", "Product Wireframe", "Passed to MacBook Pro · 184 ms", "ActionReady", ActivityRole.Sent, "Just now"),
+        ActivityUi("a2", "Quarterly-plan.key", "From MacBook Pro · 4.8 MB", "ActionReady", ActivityRole.Received, "Today 21:14"),
+        ActivityUi("a3", "Studio-photos.zip", "From Mac mini · 12.1 MB", "ReadOnlyActive", ActivityRole.Received, "Today 18:02"),
+        ActivityUi("a4", "Contract-draft.pdf", "Stopped before opening", "Failed", ActivityRole.Received, "Yesterday"),
     )
 
-    val home = HomeUiState(
-        deviceName = thisPhone.name,
-        shortPin = "7f3a9c21",
-        receiving = true,
-        nearby = nearby,
-        trustedCount = 2,
-        recent = activity.take(3),
-        transfersToday = 2,
+    val studio = StudioUiState(
+        document = CanvasDocument(
+            id = "studio-fixture-1",
+            title = "Relay Sketch",
+            note = "Refine header alignment on MacBook",
+            bg = "#FFFFFF",
+            tool = StudioTool(color = "#FF4F17", width = 0.009, kind = StudioToolKind.PEN),
+            strokes = listOf(
+                CanvasStroke(
+                    id = "s-1",
+                    color = "#141413",
+                    width = 0.009,
+                    kind = StudioToolKind.PEN,
+                    points = listOf(
+                        CanvasPoint(0.16, 0.62),
+                        CanvasPoint(0.26, 0.36),
+                        CanvasPoint(0.38, 0.32),
+                        CanvasPoint(0.49, 0.50),
+                        CanvasPoint(0.62, 0.28),
+                        CanvasPoint(0.76, 0.34),
+                    ),
+                ),
+                CanvasStroke(
+                    id = "s-2",
+                    color = "#FF4F17",
+                    width = 0.012,
+                    kind = StudioToolKind.PEN,
+                    points = listOf(
+                        CanvasPoint(0.22, 0.72),
+                        CanvasPoint(0.42, 0.68),
+                        CanvasPoint(0.64, 0.62),
+                        CanvasPoint(0.82, 0.46),
+                    ),
+                ),
+                CanvasStroke(
+                    id = "s-3",
+                    color = "#FF9500",
+                    width = 0.018,
+                    kind = StudioToolKind.MARKER,
+                    points = listOf(
+                        CanvasPoint(0.58, 0.28),
+                        CanvasPoint(0.78, 0.28),
+                    ),
+                ),
+            ),
+            revision = 4L,
+            lastEditor = "Pixel 9 Pro",
+        ),
+        authority = StudioAuthority.ActiveWriter,
+        transferPhase = StudioTransferPhase.IDLE,
+        listenerReady = true,
+        listenAddr = "192.168.1.42:47021",
+        ownShortPin = "7f3a9c21…",
+        ownFullPin = "7f3a9c21" + "0".repeat(56),
+        ownDeviceName = "Pixel 9 Pro",
+        trustedPeerCount = 2,
+        nearbyPeers = listOf(
+            StudioPeerOption(
+                id = "mac-1",
+                name = "MacBook Pro",
+                address = "192.168.1.20:48961",
+                deviceClass = "laptop",
+                isTrusted = true,
+            ),
+        ),
+        selectedPeerId = "mac-1",
     )
 
     val receiveWaiting = ReceiveUiState(
         phase = ReceivePhase.Waiting,
         deviceName = thisPhone.name,
         address = "192.168.1.42:47021",
-        shortPin = "7f3a9c21d0e4b8a6…",
+        shortPin = "7f3a9c21…",
         fullPin = "7f3a9c21d0e4b8a6" + "0".repeat(48),
         advertising = true,
         advertisedName = "carryon-7f3a9c21",

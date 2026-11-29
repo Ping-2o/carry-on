@@ -1,66 +1,86 @@
 /*
- * AppNav.kt — root: onboarding gate + adaptive navigation (bottom bar on
- * phones, rail on tablets/foldables via NavigationSuiteScaffold) + NavHost,
- * manual DI (no Hilt, per plan.md) via [AppGraph].
+ * AppNav.kt — root navigation for Carry-On ("The Relay Studio").
  *
- * Four top-level destinations (Home, Receive, Devices, More); every engine /
- * developer surface stays reachable as a pushed route under More.
+ * Onboarding gate (2-step one-way door) + 4 focused consumer tabs:
+ *   1. Studio  (default landing screen — live drawing & one-tap handoff)
+ *   2. Receive (incoming file relay — opens directly in installed apps)
+ *   3. Devices (nearby Macs, trusted devices, QR pairing)
+ *   4. History (timeline of completed relays)
+ * Plus the pushed "pairing" flow (CameraX QR scanner + 6-digit code).
+ *
+ * Manual DI (no Hilt) via [AppGraph].
  */
 package com.carryon.app.ui
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.adaptive.currentWindowAdaptiveInfo
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
-import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import com.carryon.app.BuildConfig
 import com.carryon.app.demo.DemoRunner
 import com.carryon.app.discovery.NsdDiscovery
 import com.carryon.app.handoff.ReceiveRunner
 import com.carryon.app.kiwix.KiwixRunner
 import com.carryon.app.studio.StudioRunner
-import com.carryon.app.ui.screens.ActivityRoute
-import com.carryon.app.ui.screens.DemoScreen
 import com.carryon.app.ui.screens.DetailScaffold
 import com.carryon.app.ui.screens.DevicesRoute
-import com.carryon.app.ui.screens.EvidenceScreen
-import com.carryon.app.ui.screens.HomeRoute
-import com.carryon.app.ui.screens.KiwixScreen
-import com.carryon.app.ui.screens.MoreContent
+import com.carryon.app.ui.screens.HistoryRoute
 import com.carryon.app.ui.screens.OnboardingScreen
 import com.carryon.app.ui.screens.PairingScreen
 import com.carryon.app.ui.screens.ReceiveRoute
-import com.carryon.app.ui.screens.ReceiveScreen
-import com.carryon.app.ui.screens.SessionsScreen
 import com.carryon.app.ui.screens.StudioRoute
-import com.carryon.app.ui.screens.TopologyScreen
+import com.carryon.app.ui.theme.LocalRelayColors
 
 /** True when the OS animator duration scale is 0 (Reduce Motion equivalent). */
 fun isReducedMotion(context: Context): Boolean =
@@ -72,7 +92,7 @@ fun isReducedMotion(context: Context): Boolean =
 
 val LocalReducedMotion = compositionLocalOf { false }
 
-/** Manual dependency graph (plan.md: no Hilt). One instance per process. */
+/** Manual dependency graph (no Hilt). One instance per process. */
 object AppGraph {
     @Volatile private var inited = false
 
@@ -123,58 +143,128 @@ object AppGraph {
     }
 }
 
-/** The five top-level destinations. */
-enum class TopDest(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
-    Home("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+/** The four consumer top-level destinations. Studio is the default landing tab. */
+enum class TopDest(
+    val route: String,
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+) {
     Studio("studio", "Studio", Icons.Outlined.Brush, Icons.Filled.Brush),
     Receive("receive", "Receive", Icons.Outlined.Download, Icons.Filled.Download),
     Devices("devices", "Devices", Icons.Outlined.Devices, Icons.Filled.Devices),
-    More("more", "More", Icons.Outlined.MoreHoriz, Icons.Filled.MoreHoriz),
+    History("history", "History", Icons.Outlined.History, Icons.Filled.History),
 }
 
-/** Pushed routes: route -> app-bar title. All live under the More tab. */
-val DetailRoutes: Map<String, String> = linkedMapOf(
-    "activity" to "Activity",
-    "demo" to "Engine demo",
-    "receive/console" to "Receive console",
-    "pairing" to "Pairing",
-    "topology" to "Topology",
-    "sessions" to "Sessions",
-    "kiwix" to "Offline library",
-    "evidence" to "Evidence",
-)
-
-fun topDestFor(route: String?): TopDest? = when {
-    route == null || route == "onboarding" -> null
-    else -> TopDest.entries.firstOrNull { it.route == route } ?: TopDest.More
+fun topDestFor(route: String?): TopDest? = when (route) {
+    null, "onboarding", "pairing" -> null
+    else -> TopDest.entries.firstOrNull { it.route == route } ?: TopDest.Studio
 }
 
 /**
- * The adaptive app shell (shared by the app and the screenshot tests): a
- * NavigationBar on compact widths, a NavigationRail on medium/expanded.
+ * Clean Cupertino app shell shared by the live app and Roborazzi screenshot tests.
+ * Uses a translucent warm tab bar with a crisp 0.5.dp top hairline separator and
+ * Vermilion active tint — zero emoji, zero heavy M3 indicator pills.
  */
 @Composable
-fun AppShell(current: TopDest?, onSelect: (TopDest) -> Unit, content: @Composable () -> Unit) {
-    val layoutType = if (current == null) {
-        NavigationSuiteType.None
-    } else {
-        NavigationSuiteScaffoldDefaults.calculateFromAdaptiveInfo(currentWindowAdaptiveInfo())
-    }
-    NavigationSuiteScaffold(
-        layoutType = layoutType,
-        containerColor = MaterialTheme.colorScheme.surface,
-        navigationSuiteItems = {
-            TopDest.entries.forEach { d ->
-                item(
-                    selected = d == current,
-                    onClick = { onSelect(d) },
-                    icon = { Icon(if (d == current) d.selectedIcon else d.icon, contentDescription = null) },
-                    label = { Text(d.label) },
-                )
+fun AppShell(
+    current: TopDest?,
+    onSelect: (TopDest) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val relay = LocalRelayColors.current
+    Scaffold(
+        containerColor = relay.surround,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = {
+            if (current != null) {
+                CupertinoTabBar(current = current, onSelect = onSelect)
             }
         },
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(relay.surround)
+                .padding(bottom = innerPadding.calculateBottomPadding()),
+        ) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun CupertinoTabBar(
+    current: TopDest,
+    onSelect: (TopDest) -> Unit,
+) {
+    val relay = LocalRelayColors.current
+    val haptics = LocalHapticFeedback.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(relay.frostedTabBar),
     ) {
-        content()
+        HorizontalDivider(thickness = 0.5.dp, color = relay.hairline)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 8.dp, vertical = 7.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TopDest.entries.forEach { dest ->
+                val isSelected = dest == current
+                val interactionSource = remember { MutableInteractionSource() }
+                val pressed by interactionSource.collectIsPressedAsState()
+                val scale by animateFloatAsState(
+                    targetValue = if (pressed) 0.92f else 1f,
+                    animationSpec = spring(dampingRatio = 0.65f, stiffness = 700f),
+                    label = "tabScale",
+                )
+                val tint by animateColorAsState(
+                    targetValue = if (isSelected) relay.accent else relay.inkSecondary,
+                    label = "tabTint",
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .scale(scale)
+                        .semantics { selected = isSelected }
+                        .clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                onSelect(dest)
+                            },
+                        )
+                        .padding(vertical = 3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isSelected) dest.selectedIcon else dest.icon,
+                        contentDescription = dest.label,
+                        tint = tint,
+                        modifier = Modifier.size(23.dp),
+                    )
+                    Text(
+                        text = dest.label,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = tint,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -192,40 +282,43 @@ fun CarryOnApp() {
     CompositionLocalProvider(LocalReducedMotion provides reducedMotion) {
         val backStack by navController.currentBackStackEntryAsState()
         val route = backStack?.destination?.route
-        val current = if (route == null && onboardingDone) TopDest.Home else topDestFor(route)
+        val current = if (route == null && onboardingDone) TopDest.Studio else topDestFor(route)
         val open: (String) -> Unit = { r -> navController.navigate(r) { launchSingleTop = true } }
         val back: () -> Unit = { navController.popBackStack() }
 
         AppShell(current = current, onSelect = { navController.navigateTab(it.route) }) {
             NavHost(
                 navController = navController,
-                startDestination = if (onboardingDone) TopDest.Home.route else "onboarding",
+                startDestination = if (onboardingDone) TopDest.Studio.route else "onboarding",
             ) {
                 composable("onboarding") {
                     OnboardingScreen(
                         onDone = {
                             context.getSharedPreferences("carryon", Context.MODE_PRIVATE)
                                 .edit().putBoolean("onboarding.done", true).apply()
-                            navController.navigate(TopDest.Home.route) {
+                            navController.navigate(TopDest.Studio.route) {
                                 popUpTo("onboarding") { inclusive = true }
                             }
                         },
                     )
                 }
-                composable(TopDest.Home.route) { HomeRoute(onNavigate = open) }
-                composable(TopDest.Studio.route) { StudioRoute(onPair = { open("pairing") }) }
-                composable(TopDest.Receive.route) { ReceiveRoute(onNavigate = open) }
-                composable(TopDest.Devices.route) { DevicesRoute(onNavigate = open) }
-                composable(TopDest.More.route) { MoreContent(onOpen = open, versionName = BuildConfig.VERSION_NAME) }
-
-                composable("activity") { DetailScaffold(DetailRoutes.getValue("activity"), back) { ActivityRoute() } }
-                composable("demo") { DetailScaffold(DetailRoutes.getValue("demo"), back) { DemoScreen() } }
-                composable("receive/console") { DetailScaffold(DetailRoutes.getValue("receive/console"), back) { ReceiveScreen() } }
-                composable("pairing") { DetailScaffold(DetailRoutes.getValue("pairing"), back) { PairingScreen() } }
-                composable("topology") { DetailScaffold(DetailRoutes.getValue("topology"), back) { TopologyScreen() } }
-                composable("sessions") { DetailScaffold(DetailRoutes.getValue("sessions"), back) { SessionsScreen() } }
-                composable("kiwix") { DetailScaffold(DetailRoutes.getValue("kiwix"), back) { KiwixScreen() } }
-                composable("evidence") { DetailScaffold(DetailRoutes.getValue("evidence"), back) { EvidenceScreen() } }
+                composable(TopDest.Studio.route) {
+                    StudioRoute(onPair = { open("pairing") })
+                }
+                composable(TopDest.Receive.route) {
+                    ReceiveRoute(onPair = { open("pairing") })
+                }
+                composable(TopDest.Devices.route) {
+                    DevicesRoute(onPair = { open("pairing") })
+                }
+                composable(TopDest.History.route) {
+                    HistoryRoute(onOpenStudio = { navController.navigateTab(TopDest.Studio.route) })
+                }
+                composable("pairing") {
+                    DetailScaffold(title = "Pair a Device", onBack = back) {
+                        PairingScreen()
+                    }
+                }
             }
         }
     }
@@ -234,7 +327,7 @@ fun CarryOnApp() {
 /** Tab navigation: single-top, per-tab state saved and restored. */
 private fun NavHostController.navigateTab(route: String) {
     navigate(route) {
-        popUpTo(graph.startDestinationId) { saveState = true }
+        popUpTo(TopDest.Studio.route) { saveState = true }
         launchSingleTop = true
         restoreState = true
     }

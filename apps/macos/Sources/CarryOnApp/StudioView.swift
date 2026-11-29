@@ -1,13 +1,11 @@
 /*
- * StudioView.swift — Carry-On Studio (Live Canvas) for macOS.
+ * StudioView.swift — "The Relay Studio" for macOS.
  *
- * Apple HIG / Freeform / PencilKit craft backed 100% by the real Carry-On
- * engine (`org.carryon.editor`, LAN TLS 1.3, CORE-004 SHA-256, L4 single-writer
- * authority transfer via `may_mutate`).
+ * Archival warm-white 4:3 drafting paper (#FFFDF9 + #E6E2D8 dot grid) floating
+ * over a warm alabaster/obsidian surround, anchored by a macOS 26 Liquid Glass
+ * tool dock and one-click Relay Vermilion continuation to a nearby device.
  *
- * Claim-label law (§2): every transfer receipt and disclosure honestly labels
- * loopback runs `LOCAL` and non-loopback LAN runs `PHYSICAL`. No platform is
- * claimed "supported" (§30).
+ * Backed 100% by the real Carry-On engine (`StudioEngine.swift`).
  */
 
 import AppKit
@@ -19,7 +17,7 @@ struct StudioView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showManualPopover = false
-    @State private var showDetailsSheet = false
+    @State private var showDetailsPopover = false
     @State private var blockedDragNotified = false
 
     var body: some View {
@@ -28,46 +26,50 @@ struct StudioView: View {
 
         VStack(spacing: 0) {
             studioHeader(model: model, peers: peers)
-            Divider()
+
+            Rectangle()
+                .fill(DS.hairline)
+                .frame(height: 1)
 
             ZStack {
-                // Quiet studio workspace surface (adapts to Light & Dark Mode)
-                Color(nsColor: .underPageBackgroundColor)
+                DS.surround
                     .ignoresSafeArea()
 
                 VStack(spacing: 0) {
                     studioArtboard(model: model)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, DS.Space.xl)
+                        .padding(.horizontal, DS.Space.xxl)
                         .padding(.top, DS.Space.l)
-                        .padding(.bottom, DS.Space.s)
+                        .padding(.bottom, DS.Space.m)
 
                     studioDock(model: model)
                         .padding(.horizontal, DS.Space.xl)
                         .padding(.bottom, DS.Space.l)
                 }
 
-                // Transient top-floating toast / error / pairing hint overlays
+                // Transient top floating feedback pills
                 VStack(spacing: DS.Space.s) {
                     if let toast = model.toastReceipt {
-                        StudioToastBanner(receipt: toast, onInspect: {
-                            showDetailsSheet = true
-                        }, onDismiss: {
-                            withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
-                                model.dismissToast()
+                        StudioToastPill(
+                            receipt: toast,
+                            onInspect: { showDetailsPopover = true },
+                            onDismiss: {
+                                withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
+                                    model.dismissToast()
+                                }
                             }
-                        })
+                        )
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     } else if let error = model.lastError {
-                        StudioErrorBanner(message: error) {
+                        StudioErrorPill(message: error) {
                             withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
                                 model.lastError = nil
                             }
                         }
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     } else if model.needsPairingNotice && !UIFixtures.isActive && model.isListening {
-                        StudioPairingHintBanner(
-                            onPair: { app.pane = .pairing },
+                        StudioPairingHintPill(
+                            onPair: { app.openPairing() },
                             onManual: { showManualPopover = true }
                         )
                         .transition(.opacity)
@@ -94,111 +96,59 @@ struct StudioView: View {
         .onChange(of: app.topology.records) { _, _ in
             model.syncTrustSnapshot()
         }
-        .sheet(isPresented: $showDetailsSheet) {
-            StudioDetailsSheet(model: model, localPinShort: app.localPinShort)
-        }
     }
 
-    // MARK: - Top Header Bar
+    // MARK: - Top Studio Header
 
     @ViewBuilder
     private func studioHeader(model: StudioModel, peers: [DeviceItem]) -> some View {
         @Bindable var bindableModel = model
         HStack(spacing: DS.Space.m) {
-            // Document title + revision tag
             HStack(spacing: DS.Space.s) {
-                TextField("Carry-On Studio", text: $bindableModel.document.title)
+                TextField("Untitled Canvas", text: $bindableModel.document.title)
                     .font(.title3.weight(.semibold))
+                    .foregroundStyle(DS.inkPrimary)
                     .textFieldStyle(.plain)
                     .disabled(!model.authority.canEdit)
-                    .frame(minWidth: 120, idealWidth: 190, maxWidth: 260)
-                    .help(model.authority.canEdit ? "Edit Studio canvas title" : "Read-only while editing is active on another device")
+                    .frame(minWidth: 130, idealWidth: 200, maxWidth: 280)
+                    .help(model.authority.canEdit ? "Rename this canvas" : "Editing is currently active on another device")
 
-                Text("r\(model.document.revision)")
+                Text("v\(model.document.revision)")
                     .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .foregroundStyle(DS.inkSecondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(DS.secondarySurface, in: Capsule())
                     .contentTransition(reduceMotion ? .identity : .numericText())
             }
 
-            // Animated Cupertino L4 authority pill
             authorityPill(model.authority)
                 .animation(carryonSpring(reduceMotion: reduceMotion), value: model.authority)
 
             Spacer(minLength: DS.Space.s)
 
-            // Live peer picker pill
-            peerPickerPill(model: model, peers: peers)
-
-            // Overflow actions (`···`)
-            Menu {
-                Button {
-                    showManualPopover = true
-                } label: {
-                    Label("Manual IP & PIN…", systemImage: "network")
-                }
-
-                Button {
-                    Task { await model.runLocalLoopbackHandoff() }
-                } label: {
-                    Label("Try Local Hand-Off (LOCAL)", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(model.isTransferring || UIFixtures.isActive)
-
-                Divider()
-
-                if !model.authority.canEdit {
-                    Button {
-                        withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
-                            model.takeBackAsNewSession()
+            LiquidGlassCluster(spacing: 8) {
+                HStack(spacing: DS.Space.s) {
+                    peerPickerPill(model: model, peers: peers)
+                        .popover(isPresented: $showManualPopover, arrowEdge: .bottom) {
+                            StudioManualPopover(
+                                model: model,
+                                localPinShort: app.localPinShort,
+                                localPinFull: app.topology.localPin,
+                                onDone: { showManualPopover = false }
+                            )
                         }
-                    } label: {
-                        Label("Take Back Authority (New Session)", systemImage: "lock.open")
-                    }
-                    .disabled(model.isTransferring)
-                }
 
-                Button {
-                    withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
-                        model.startFreshCanvas()
-                    }
-                } label: {
-                    Label("New Blank Canvas", systemImage: "doc.badge.plus")
+                    overflowMenu(model: model)
+                        .popover(isPresented: $showDetailsPopover, arrowEdge: .bottom) {
+                            StudioTransferDetailsPopover(model: model)
+                        }
                 }
-                .disabled(model.isTransferring)
-
-                Divider()
-
-                Button {
-                    showDetailsSheet = true
-                } label: {
-                    Label("Technical Details & Evidence…", systemImage: "checkmark.seal")
-                }
-            } label: {
-                Image(systemName: "ellipsis.circle")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Studio options")
-            .popover(isPresented: $showManualPopover, arrowEdge: .bottom) {
-                StudioManualPopover(
-                    model: model,
-                    localPinShort: app.localPinShort,
-                    localPinFull: app.topology.localPin,
-                    onDone: { showManualPopover = false }
-                )
             }
         }
         .padding(.horizontal, DS.Space.xl)
         .padding(.vertical, DS.Space.m)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(DS.surround)
     }
 
     private func authorityPill(_ authority: StudioAuthority) -> some View {
@@ -208,7 +158,7 @@ struct StudioView: View {
                     .controlSize(.mini)
             } else {
                 Image(systemName: authority.pillSymbol)
-                    .font(.caption.weight(.semibold))
+                    .font(.caption.weight(.medium))
             }
             Text(authority.pillTitle)
                 .font(.caption.weight(.semibold))
@@ -217,10 +167,10 @@ struct StudioView: View {
         .foregroundStyle(authority.pillTone.color)
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
-        .background(authority.pillTone.color.opacity(0.13), in: Capsule())
+        .background(authority.pillTone.color.opacity(0.12), in: Capsule())
         .overlay(
             Capsule()
-                .strokeBorder(authority.pillTone.color.opacity(0.24), lineWidth: 1)
+                .strokeBorder(authority.pillTone.color.opacity(0.22), lineWidth: 0.75)
         )
         .accessibilityElement(children: .combine)
     }
@@ -232,7 +182,7 @@ struct StudioView: View {
 
         return Menu {
             if peers.isEmpty {
-                Text("Searching for nearby Carry-On devices…")
+                Text("Looking for nearby devices…")
             } else {
                 Section("Nearby Devices") {
                     ForEach(peers) { peer in
@@ -255,7 +205,13 @@ struct StudioView: View {
             Button {
                 showManualPopover = true
             } label: {
-                Label("Enter IP & PIN Manually…", systemImage: "keyboard")
+                Label("Connect by IP & PIN…", systemImage: "keyboard")
+            }
+
+            Button {
+                app.openPairing()
+            } label: {
+                Label("Pair a Device…", systemImage: "qrcode")
             }
 
             if model.isListening && !model.listenDisplayAddr.isEmpty {
@@ -263,40 +219,93 @@ struct StudioView: View {
                 Button {
                     copyToPasteboard(model.listenDisplayAddr)
                 } label: {
-                    Label("Copy This Mac (\(model.listenDisplayAddr))", systemImage: "doc.on.doc")
+                    Label("Copy This Mac Address", systemImage: "doc.on.doc")
                 }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Circle()
-                    .fill(hasPeer ? DS.brand : Color.secondary.opacity(0.45))
+                    .fill(hasPeer ? DS.emerald : DS.inkSecondary.opacity(0.45))
                     .frame(width: 7, height: 7)
                 Image(systemName: iconName)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(hasPeer ? model.effectiveTargetName : "No Nearby Device")
+                    .foregroundStyle(DS.inkSecondary)
+                Text(hasPeer ? model.effectiveTargetName : "No device nearby")
                     .font(.callout.weight(.medium))
-                    .foregroundStyle(hasPeer ? .primary : .secondary)
+                    .foregroundStyle(hasPeer ? DS.inkPrimary : DS.inkSecondary)
                     .lineLimit(1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(DS.inkSecondary)
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(Color.primary.opacity(0.055), in: Capsule())
-            .overlay(
-                Capsule()
-                    .strokeBorder(DS.hairline, lineWidth: 1)
-            )
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .liquidGlassPill(interactive: true)
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
-        .help("Select destination device for Studio hand-off")
+        .help("Choose a device to continue on")
     }
 
-    // MARK: - Centerpiece 4:3 Paper Artboard
+    private func overflowMenu(model: StudioModel) -> some View {
+        Menu {
+            Button {
+                showManualPopover = true
+            } label: {
+                Label("Connect by IP & PIN…", systemImage: "network")
+            }
+
+            Button {
+                Task { await model.runLocalLoopbackHandoff() }
+            } label: {
+                Label("Local Preview", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .disabled(model.isTransferring || UIFixtures.isActive)
+
+            Divider()
+
+            if !model.authority.canEdit {
+                Button {
+                    withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
+                        model.takeBackAsNewSession()
+                    }
+                } label: {
+                    Label("Resume Editing Here", systemImage: "lock.open")
+                }
+                .disabled(model.isTransferring)
+            }
+
+            Button {
+                withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
+                    model.startFreshCanvas()
+                }
+            } label: {
+                Label("New Blank Canvas", systemImage: "doc.badge.plus")
+            }
+            .disabled(model.isTransferring)
+
+            Divider()
+
+            Button {
+                showDetailsPopover = true
+            } label: {
+                Label("Transfer Details…", systemImage: "info.circle")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(DS.inkPrimary)
+                .frame(width: 30, height: 30)
+                .liquidGlassPill(interactive: true)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More Studio options")
+    }
+
+    // MARK: - Centerpiece 4:3 Archival Paper Artboard
 
     @ViewBuilder
     private func studioArtboard(model: StudioModel) -> some View {
@@ -307,34 +316,37 @@ struct StudioView: View {
             let ratio: CGFloat = 4.0 / 3.0
             let artW = min(availW, availH * ratio)
             let artH = artW / ratio
-            let paperBG = Color(studioHex: model.document.bg)
+            let isDefaultPaper = model.document.bg.caseInsensitiveCompare("#FFFFFF") == .orderedSame
+                || model.document.bg.caseInsensitiveCompare("#FFFDF9") == .orderedSame
+            let paperBG = isDefaultPaper ? DS.studioPaper : Color(studioHex: model.document.bg)
+            let paperInk = Color(red: 20.0 / 255.0, green: 20.0 / 255.0, blue: 19.0 / 255.0)
 
             VStack(spacing: 0) {
-                // Subtle inline sticky-note bar along the top of the paper
+                // Archival top note strip
                 HStack(spacing: DS.Space.s) {
                     Image(systemName: "note.text")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(Color(studioHex: "#1C1C1E").opacity(0.45))
-                    TextField("Add a studio note…", text: $bindableModel.document.note)
+                        .foregroundStyle(paperInk.opacity(0.42))
+                    TextField("Add a note…", text: $bindableModel.document.note)
                         .font(.callout)
-                        .foregroundStyle(Color(studioHex: "#1C1C1E"))
+                        .foregroundStyle(paperInk)
                         .textFieldStyle(.plain)
                         .disabled(!model.authority.canEdit)
                     Spacer(minLength: DS.Space.s)
                     Text("\(model.document.strokes.count) \(model.document.strokes.count == 1 ? "stroke" : "strokes")")
                         .font(.caption2.monospacedDigit())
-                        .foregroundStyle(Color(studioHex: "#1C1C1E").opacity(0.40))
+                        .foregroundStyle(paperInk.opacity(0.38))
                 }
-                .padding(.horizontal, DS.Space.m)
-                .frame(height: 36)
-                .background(Color.black.opacity(0.026))
+                .padding(.horizontal, DS.Space.l)
+                .frame(height: 38)
+                .background(Color(red: 0.90, green: 0.88, blue: 0.84).opacity(0.22))
                 .overlay(alignment: .bottom) {
                     Rectangle()
-                        .fill(Color.black.opacity(0.06))
+                        .fill(DS.studioDotGrid.opacity(0.85))
                         .frame(height: 1)
                 }
 
-                // Drawing canvas
+                // Drawing surface
                 GeometryReader { canvasGeo in
                     let canvasSize = canvasGeo.size
                     ZStack {
@@ -349,18 +361,17 @@ struct StudioView: View {
                         }
 
                         if model.document.strokes.isEmpty && model.activeStroke == nil && model.authority.canEdit {
-                            VStack(spacing: 6) {
+                            VStack(spacing: 8) {
                                 Image(systemName: "scribble.variable")
-                                    .font(.system(size: 26, weight: .light))
-                                    .foregroundStyle(Color.black.opacity(0.18))
-                                Text("Sketch here — then continue on another device")
+                                    .font(.system(size: 28, weight: .light))
+                                    .foregroundStyle(paperInk.opacity(0.18))
+                                Text("Start sketching, then continue on your phone")
                                     .font(.callout)
-                                    .foregroundStyle(Color.black.opacity(0.28))
+                                    .foregroundStyle(paperInk.opacity(0.32))
                             }
                             .allowsHitTesting(false)
                         }
 
-                        // Frosted Read-Only lock banner (preserves full visibility of the canvas)
                         if case .readOnly(let peerName) = model.authority {
                             VStack {
                                 Spacer()
@@ -400,16 +411,16 @@ struct StudioView: View {
             }
             .frame(width: artW, height: artH)
             .background(paperBG)
-            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.hero, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                RoundedRectangle(cornerRadius: DS.Radius.hero, style: .continuous)
                     .strokeBorder(
-                        model.authority.canEdit ? Color.black.opacity(0.08) : Color.orange.opacity(0.42),
-                        lineWidth: model.authority.canEdit ? 1 : 1.5
+                        model.authority.canEdit ? DS.hairline : DS.amber.opacity(0.55),
+                        lineWidth: model.authority.canEdit ? 1 : 1.75
                     )
             )
-            .shadow(color: .black.opacity(0.10), radius: 22, y: 10)
-            .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+            .shadow(color: .black.opacity(0.11), radius: 28, y: 12)
+            .shadow(color: .black.opacity(0.04), radius: 4, y: 1)
             .modifier(ShakeEffect(shakes: CGFloat(model.readOnlyShakeCount)))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         }
@@ -424,14 +435,13 @@ struct StudioView: View {
 
     private func drawDotGrid(in context: inout GraphicsContext, size: CGSize) {
         let spacing: CGFloat = 24
-        let dotRadius: CGFloat = 1.15
-        let dotColor = Color.black.opacity(0.065)
+        let dotRadius: CGFloat = 1.2
         var y: CGFloat = spacing
         while y < size.height {
             var x: CGFloat = spacing
             while x < size.width {
                 let rect = CGRect(x: x - dotRadius, y: y - dotRadius, width: dotRadius * 2, height: dotRadius * 2)
-                context.fill(Path(ellipseIn: rect), with: .color(dotColor))
+                context.fill(Path(ellipseIn: rect), with: .color(DS.studioDotGrid))
                 x += spacing
             }
             y += spacing
@@ -490,142 +500,147 @@ struct StudioView: View {
         )
     }
 
-    // MARK: - Bottom Floating Translucent Cupertino Dock
+    // MARK: - Bottom Floating Liquid Glass Dock
 
     private func studioDock(model: StudioModel) -> some View {
         let canEdit = model.authority.canEdit
         let activeBrush = StudioBrushSize.closest(to: model.document.tool.width)
 
-        return HStack(spacing: DS.Space.m) {
-            // 1. Curated Apple HIG color swatches
-            HStack(spacing: 7) {
-                ForEach(StudioColorSwatch.all) { swatch in
-                    let isSelected = model.document.tool.color.caseInsensitiveCompare(swatch.hex) == .orderedSame
-                        && model.document.tool.kind != .eraser
-                    Button {
-                        withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
-                            model.selectColor(swatch.hex)
-                        }
-                    } label: {
-                        ZStack {
-                            Circle()
-                                .fill(swatch.color)
-                                .frame(width: 21, height: 21)
-                                .shadow(color: swatch.color.opacity(0.28), radius: isSelected ? 4 : 1, y: 1)
-                            if isSelected {
-                                Circle()
-                                    .strokeBorder(.white, lineWidth: 2)
-                                    .frame(width: 17, height: 17)
-                                Circle()
-                                    .strokeBorder(swatch.color, lineWidth: 2)
-                                    .frame(width: 27, height: 27)
+        return LiquidGlassCluster(spacing: 12) {
+            HStack(spacing: DS.Space.m) {
+                // Tool capsule
+                HStack(spacing: DS.Space.m) {
+                    // 1. Studio ink swatches
+                    HStack(spacing: 6) {
+                        ForEach(StudioColorSwatch.all) { swatch in
+                            let isSelected = model.document.tool.color.caseInsensitiveCompare(swatch.hex) == .orderedSame
+                                && model.document.tool.kind != .eraser
+                            Button {
+                                withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
+                                    model.selectColor(swatch.hex)
+                                }
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .fill(swatch.color)
+                                        .frame(width: 20, height: 20)
+                                        .shadow(color: swatch.color.opacity(0.28), radius: isSelected ? 4 : 1, y: 1)
+                                    if isSelected {
+                                        Circle()
+                                            .strokeBorder(.white, lineWidth: 2)
+                                            .frame(width: 16, height: 16)
+                                        Circle()
+                                            .strokeBorder(swatch.color, lineWidth: 2)
+                                            .frame(width: 26, height: 26)
+                                    }
+                                }
+                                .frame(width: 28, height: 28)
+                                .scaleEffect(isSelected ? 1.06 : 1.0)
                             }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .disabled(!canEdit)
+                            .opacity(canEdit ? 1.0 : 0.42)
+                            .help(swatch.name)
+                            .accessibilityLabel("\(swatch.name) color")
                         }
-                        .frame(width: 28, height: 28)
-                        .scaleEffect(isSelected ? 1.06 : 1.0)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canEdit)
-                    .opacity(canEdit ? 1.0 : 0.45)
-                    .help(swatch.name)
-                    .accessibilityLabel("\(swatch.name) color")
-                }
-            }
 
-            dockDivider
+                    dockDivider
 
-            // 2. Pen / Highlighter / Eraser tools
-            HStack(spacing: 4) {
-                ForEach(CanvasToolKind.allCases) { kind in
-                    let active = model.document.tool.kind == kind
-                    Button {
-                        withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
-                            model.selectTool(kind)
+                    // 2. Pen / Highlighter / Eraser
+                    HStack(spacing: 4) {
+                        ForEach(CanvasToolKind.allCases) { kind in
+                            let active = model.document.tool.kind == kind
+                            Button {
+                                withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
+                                    model.selectTool(kind)
+                                }
+                            } label: {
+                                Image(systemName: kind.symbol)
+                                    .font(.system(size: 13.5, weight: .medium))
+                                    .foregroundStyle(active ? DS.brand : DS.inkPrimary)
+                                    .frame(width: 30, height: 30)
+                                    .background(
+                                        active ? DS.brand.opacity(0.14) : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous)
+                                    )
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .disabled(!canEdit)
+                            .opacity(canEdit ? 1.0 : 0.42)
+                            .help(kind.title)
+                            .accessibilityLabel(kind.title)
                         }
-                    } label: {
-                        Image(systemName: kind.symbol)
-                            .font(.system(size: 13.5, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? DS.brand : .primary)
-                            .frame(width: 30, height: 30)
-                            .background(
-                                active ? DS.brand.opacity(0.14) : Color.clear,
-                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canEdit)
-                    .opacity(canEdit ? 1.0 : 0.45)
-                    .help(kind.title)
-                    .accessibilityLabel(kind.title)
-                }
-            }
 
-            dockDivider
+                    dockDivider
 
-            // 3. Brush size dots (S / M / L)
-            HStack(spacing: 4) {
-                ForEach(StudioBrushSize.allCases) { size in
-                    let active = activeBrush == size
-                    Button {
-                        withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
-                            model.selectBrushSize(size)
+                    // 3. Brush sizes (S / M / L)
+                    HStack(spacing: 4) {
+                        ForEach(StudioBrushSize.allCases) { size in
+                            let active = activeBrush == size
+                            Button {
+                                withAnimation(carryonSpring(reduceMotion: reduceMotion)) {
+                                    model.selectBrushSize(size)
+                                }
+                            } label: {
+                                Circle()
+                                    .fill(active ? DS.inkPrimary : DS.inkSecondary.opacity(0.55))
+                                    .frame(width: size.dotDiameter, height: size.dotDiameter)
+                                    .frame(width: 26, height: 26)
+                                    .background(
+                                        active ? DS.inkPrimary.opacity(0.09) : Color.clear,
+                                        in: Circle()
+                                    )
+                            }
+                            .buttonStyle(TactilePressButtonStyle())
+                            .disabled(!canEdit)
+                            .opacity(canEdit ? 1.0 : 0.42)
+                            .help("Brush size \(size.label)")
+                            .accessibilityLabel("Brush size \(size.label)")
                         }
-                    } label: {
-                        Circle()
-                            .fill(active ? Color.primary : Color.secondary.opacity(0.55))
-                            .frame(width: size.dotDiameter, height: size.dotDiameter)
-                            .frame(width: 26, height: 26)
-                            .background(
-                                active ? Color.primary.opacity(0.09) : Color.clear,
-                                in: Circle()
-                            )
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canEdit)
-                    .opacity(canEdit ? 1.0 : 0.45)
-                    .help("Stroke width: \(size.label)")
-                    .accessibilityLabel("Stroke size \(size.label)")
+
+                    dockDivider
+
+                    // 4. Undo & Clear
+                    HStack(spacing: 4) {
+                        Button {
+                            model.undo()
+                        } label: {
+                            Image(systemName: "arrow.uturn.backward")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(DS.inkPrimary)
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(TactilePressButtonStyle())
+                        .disabled(!model.canUndo)
+                        .opacity(model.canUndo ? 1.0 : 0.32)
+                        .keyboardShortcut("z", modifiers: .command)
+                        .help("Undo (⌘Z)")
+
+                        Button {
+                            model.clearCanvas()
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.system(size: 13.5, weight: .medium))
+                                .foregroundStyle(DS.inkPrimary)
+                                .frame(width: 30, height: 30)
+                        }
+                        .buttonStyle(TactilePressButtonStyle())
+                        .disabled(!model.canClear)
+                        .opacity(model.canClear ? 1.0 : 0.32)
+                        .help("Clear strokes")
+                    }
                 }
+                .padding(.horizontal, DS.Space.l)
+                .padding(.vertical, 8)
+                .liquidGlassPill()
+
+                // 5. Primary Continuity CTA
+                primaryDockCTA(model: model)
             }
-
-            dockDivider
-
-            // 4. Undo & Clear
-            HStack(spacing: 4) {
-                Button {
-                    model.undo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.canUndo)
-                .opacity(model.canUndo ? 1.0 : 0.35)
-                .keyboardShortcut("z", modifiers: .command)
-                .help("Undo stroke (⌘Z)")
-
-                Button {
-                    model.clearCanvas()
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 13.5, weight: .medium))
-                        .frame(width: 30, height: 30)
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.canClear)
-                .opacity(model.canClear ? 1.0 : 0.35)
-                .help("Clear strokes")
-            }
-
-            dockDivider
-
-            // 5. Primary Continuity Pill CTA
-            primaryDockCTA(model: model)
         }
-        .padding(.horizontal, DS.Space.l)
-        .padding(.vertical, 10)
-        .floatingSurface(cornerRadius: DS.Radius.xl)
     }
 
     @ViewBuilder
@@ -636,61 +651,58 @@ struct StudioView: View {
                 Button {
                     Task { await model.continueOnPeer() }
                 } label: {
-                    Label("Continue on \(model.effectiveTargetName)", systemImage: "arrow.up.forward.app.fill")
+                    Label("Continue on \(model.effectiveTargetName)", systemImage: "arrow.up.forward")
                         .font(.callout.weight(.semibold))
                         .padding(.horizontal, 4)
                 }
                 .controlSize(.large)
                 .primaryActionStyle()
-                .clipShape(Capsule())
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(model.isTransferring || UIFixtures.isActive)
-                .help("Seal cut, transfer over TLS 1.3, and move L4 single-writer authority (⌘↩)")
+                .help("Continue this canvas on \(model.effectiveTargetName) (⌘↩)")
             } else {
                 Button {
                     showManualPopover = true
                 } label: {
-                    Label("Choose Device…", systemImage: "antenna.radiowaves.left.and.right")
-                        .font(.callout.weight(.semibold))
+                    Label("Connect Device…", systemImage: "antenna.radiowaves.left.and.right")
+                        .font(.callout.weight(.medium))
                         .padding(.horizontal, 4)
                 }
                 .controlSize(.large)
                 .secondaryActionStyle()
-                .clipShape(Capsule())
-                .help("Pick a nearby device or enter an IPv4:port address")
+                .help("Pick a nearby device or connect by IP")
             }
 
         case .transferring(let peer):
             HStack(spacing: DS.Space.s) {
                 ProgressView()
                     .controlSize(.small)
-                Text("Handing off to \(peer)…")
+                Text("Sending to \(peer)…")
                     .font(.callout.weight(.semibold))
             }
             .foregroundStyle(DS.brand)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(DS.brand.opacity(0.12), in: Capsule())
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .liquidGlassPill()
 
         case .readOnly(let peer):
             HStack(spacing: DS.Space.s) {
                 Image(systemName: "antenna.radiowaves.left.and.right")
                     .font(.callout.weight(.medium))
                     .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
-                Text("Listening for \(peer)…")
+                Text("Waiting for \(peer)…")
                     .font(.callout.weight(.semibold))
             }
-            .foregroundStyle(.orange)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(Color.orange.opacity(0.13), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.orange.opacity(0.24), lineWidth: 1))
+            .foregroundStyle(DS.amber)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .liquidGlassPill()
         }
     }
 
     private var dockDivider: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.10))
+            .fill(DS.hairline)
             .frame(width: 1, height: 22)
     }
 
@@ -709,38 +721,37 @@ private struct ReadOnlyLockBanner: View {
     var body: some View {
         HStack(spacing: DS.Space.m) {
             Image(systemName: "lock.fill")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.orange)
+                .font(.body.weight(.medium))
+                .foregroundStyle(DS.amber)
                 .frame(width: 34, height: 34)
-                .background(Color.orange.opacity(0.15), in: Circle())
+                .background(DS.amber.opacity(0.14), in: Circle())
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Read-Only · Editing active on \(peerName)")
+                Text("Editing on \(peerName)")
                     .font(.callout.weight(.semibold))
-                Text("L4 single-writer authority moved. Waiting for \(peerName) to hand back.")
+                    .foregroundStyle(DS.inkPrimary)
+                Text("Waiting for \(peerName) to send it back, or resume editing here.")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.inkSecondary)
             }
 
             Spacer(minLength: DS.Space.s)
 
-            Button("Take Back") {
-                onTakeBack()
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .help("Start a new local L4 writer session from this snapshot")
+            Button("Resume Here", action: onTakeBack)
+                .secondaryActionStyle()
+                .controlSize(.small)
+                .help("Start editing a fresh copy on this Mac")
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.vertical, 10)
-        .floatingSurface(cornerRadius: DS.Radius.m)
-        .frame(maxWidth: 540)
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, DS.Space.m)
+        .liquidGlassSurface(cornerRadius: DS.Radius.card)
+        .frame(maxWidth: 520)
     }
 }
 
 // MARK: - Transient Toasts & Notices
 
-private struct StudioToastBanner: View {
+private struct StudioToastPill: View {
     let receipt: StudioTransferReceipt
     let onInspect: () -> Void
     let onDismiss: () -> Void
@@ -749,83 +760,89 @@ private struct StudioToastBanner: View {
         HStack(spacing: DS.Space.s) {
             Button(action: onInspect) {
                 HStack(spacing: DS.Space.s) {
-                    Image(systemName: receipt.verifyOK ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(receipt.verifyOK ? .green : .orange)
+                    Image(systemName: receipt.verifyOK ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(receipt.verifyOK ? DS.emerald : DS.amber)
                     Text(receipt.toastHeadline)
                         .font(.callout.weight(.medium))
+                        .foregroundStyle(DS.inkPrimary)
                         .lineLimit(1)
-                    StatusPill(
-                        text: receipt.evidenceLabel,
-                        tone: receipt.evidenceClass == "physical" ? .info : .warning
-                    )
+                    Text("Details")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.brand)
                 }
             }
             .buttonStyle(.plain)
 
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.inkSecondary)
             }
             .buttonStyle(.plain)
             .help("Dismiss")
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.vertical, 8)
-        .floatingSurface(cornerRadius: 999)
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, 9)
+        .liquidGlassPill(interactive: true)
     }
 }
 
-private struct StudioErrorBanner: View {
+private struct StudioErrorPill: View {
     let message: String
     let onDismiss: () -> Void
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
             Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.red)
+                .foregroundStyle(DS.crimson)
             Text(message)
                 .font(.callout)
+                .foregroundStyle(DS.inkPrimary)
                 .lineLimit(2)
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.inkSecondary)
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.vertical, 8)
-        .floatingSurface(cornerRadius: DS.Radius.m)
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, 9)
+        .liquidGlassSurface(cornerRadius: DS.Radius.card)
         .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                .strokeBorder(Color.red.opacity(0.30), lineWidth: 1)
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .strokeBorder(DS.crimson.opacity(0.32), lineWidth: 1)
         )
-        .frame(maxWidth: 640)
+        .frame(maxWidth: 600)
     }
 }
 
-private struct StudioPairingHintBanner: View {
+private struct StudioPairingHintPill: View {
     let onPair: () -> Void
     let onManual: () -> Void
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            Image(systemName: "key.horizontal")
-                .foregroundStyle(.orange)
-            Text("Pair a device to accept incoming Studio hand-offs automatically.")
+            Image(systemName: "qrcode")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(DS.brand)
+            Text("Pair your phone to hand off canvases in one tap.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
-            Button("Pair…", action: onPair)
-                .buttonStyle(.link)
+                .foregroundStyle(DS.inkSecondary)
+            Button("Pair a Device", action: onPair)
+                .buttonStyle(.plain)
                 .font(.caption.weight(.semibold))
-            Button("Manual PIN…", action: onManual)
-                .buttonStyle(.link)
-                .font(.caption)
+                .foregroundStyle(DS.brand)
+            Text("·").foregroundStyle(DS.inkSecondary.opacity(0.5))
+            Button("Manual IP", action: onManual)
+                .buttonStyle(.plain)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(DS.inkSecondary)
         }
-        .padding(.horizontal, DS.Space.m)
-        .padding(.vertical, 6)
-        .floatingSurface(cornerRadius: 999)
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, 8)
+        .liquidGlassPill()
     }
 }
 
@@ -840,18 +857,19 @@ private struct StudioManualPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             HStack {
-                Label("Manual Connection", systemImage: "network")
-                    .font(.headline)
+                Label("Connect Manually", systemImage: "network")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(DS.inkPrimary)
                 Spacer()
                 Button("Done", action: onDone)
-                    .buttonStyle(.borderedProminent)
+                    .primaryActionStyle()
                     .controlSize(.small)
             }
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("Destination IPv4:port")
+                Text("Device address (IP:port)")
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.inkSecondary)
                 HStack(spacing: DS.Space.xs) {
                     TextField("192.168.1.24:47110", text: $model.manualAddr)
                         .textFieldStyle(.roundedBorder)
@@ -865,11 +883,12 @@ private struct StudioManualPopover: View {
 
             Toggle(isOn: $model.usePairedTrust) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Use paired Keychain trust")
+                    Text("Use trusted device list")
                         .font(.callout)
-                    Text("Disable to supply a manual 64-hex peer fingerprint.")
+                        .foregroundStyle(DS.inkPrimary)
+                    Text("Turn off to enter a peer's 64-character PIN manually.")
                         .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DS.inkSecondary)
                 }
             }
             .toggleStyle(.switch)
@@ -877,10 +896,10 @@ private struct StudioManualPopover: View {
 
             if !model.usePairedTrust {
                 VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    Text("Peer Certificate PIN (64 lowercase hex)")
+                    Text("Device PIN")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    TextField("64-hex SHA-256 fingerprint", text: $model.manualPin)
+                        .foregroundStyle(DS.inkSecondary)
+                    TextField("64-character hex fingerprint", text: $model.manualPin)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption.monospaced())
                 }
@@ -889,12 +908,13 @@ private struct StudioManualPopover: View {
             Divider()
 
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text("This Mac Studio Listener")
+                Text("This Mac")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.inkSecondary)
                 HStack {
                     Text(model.listenDisplayAddr.isEmpty ? "Starting…" : model.listenDisplayAddr)
                         .font(.callout.monospaced())
+                        .foregroundStyle(DS.inkPrimary)
                         .textSelection(.enabled)
                     Spacer()
                     if !model.listenDisplayAddr.isEmpty {
@@ -903,12 +923,12 @@ private struct StudioManualPopover: View {
                     }
                 }
                 HStack {
-                    Text("Pin \(localPinShort)")
+                    Text("PIN \(localPinShort)")
                         .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(DS.inkSecondary)
                     Spacer()
                     if !localPinFull.isEmpty {
-                        Button("Copy Full Pin") { copy(localPinFull) }
+                        Button("Copy PIN") { copy(localPinFull) }
                             .controlSize(.small)
                     }
                 }
@@ -924,101 +944,77 @@ private struct StudioManualPopover: View {
     }
 }
 
-// MARK: - Technical Details & Evidence Sheet
+// MARK: - Clean Transfer Details Popover (Verification on demand)
 
-private struct StudioDetailsSheet: View {
+private struct StudioTransferDetailsPopover: View {
     let model: StudioModel
-    let localPinShort: String
-    @Environment(\.dismiss) private var dismiss
+    @State private var showVerification = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Label("Studio Technical Details", systemImage: "checkmark.seal")
-                    .font(.headline)
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: "arrow.left.arrow.right.circle.fill")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(DS.brand)
+                Text("Transfer Details")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(DS.inkPrimary)
                 Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
             }
-            .padding(DS.Space.l)
 
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.Space.l) {
-                    CardSection("Engine & Listener", systemImage: "cpu") {
-                        DetailRow(label: "Wire protocol", value: StudioDescriptor.marker, monospaced: true)
-                        DetailRow(label: "Adapter", value: "org.carryon.editor (L3/L4)", monospaced: true)
-                        DetailRow(label: "Authority state", value: model.authority.pillTitle)
-                        DetailRow(label: "Listener", value: model.listenDisplayAddr.isEmpty ? model.listenerStatus : model.listenDisplayAddr, monospaced: true)
-                        DetailRow(label: "This Mac pin", value: localPinShort, monospaced: true)
-                        DetailRow(label: "Document ID", value: model.document.id, monospaced: true)
-                        DetailRow(label: "Revision", value: "\(model.document.revision) (\(model.document.strokes.count) strokes)", monospaced: true)
+            if let r = model.lastReceipt {
+                VStack(alignment: .leading, spacing: DS.Space.s) {
+                    HStack(spacing: DS.Space.s) {
+                        StatusPill(
+                            text: r.verifyOK ? "Verified" : "Unverified",
+                            systemImage: r.verifyOK ? "checkmark.shield.fill" : "exclamationmark.triangle.fill",
+                            tone: r.verifyOK ? .success : .danger
+                        )
+                        StatusPill(
+                            text: r.transferScopeLabel,
+                            systemImage: r.isLocalOnly ? "laptopcomputer" : "wifi",
+                            tone: r.isLocalOnly ? .warning : .info
+                        )
                     }
 
-                    if let r = model.lastReceipt {
-                        CardSection("Latest Transfer Receipt", systemImage: "arrow.left.arrow.right") {
-                            HStack(spacing: DS.Space.s) {
-                                StatusPill(text: r.direction.rawValue, tone: .info)
-                                StatusPill(
-                                    text: "Evidence: \(r.evidenceLabel)",
-                                    systemImage: r.evidenceClass == "physical" ? "wifi" : "flask",
-                                    tone: r.evidenceClass == "physical" ? .success : .warning
-                                )
-                                StatusPill(
-                                    text: r.verifyOK ? "SHA-256 Verified" : "Verify Failed",
-                                    systemImage: r.verifyOK ? "checkmark" : "xmark",
-                                    tone: r.verifyOK ? .success : .danger
-                                )
-                            }
-                            DetailRow(label: "Peer", value: r.peerName)
-                            DetailRow(label: "Elapsed", value: CarryFormat.milliseconds(r.elapsedMS), monospaced: true)
-                            DetailRow(label: "Wire bytes", value: "sent \(CarryFormat.bytes(r.bytesSent)) · recv \(CarryFormat.bytes(r.bytesRecv))", monospaced: true)
-                            DetailRow(label: "Document SHA-256", value: r.docHash, monospaced: true)
-                            DetailRow(label: "Session / Cut", value: "\(r.sessionID) · cut #\(r.cutNumber)", monospaced: true)
-                            if let epoch = r.newEpoch {
-                                DetailRow(label: "L4 Epoch", value: "\(epoch)", monospaced: true)
-                            }
-                            DetailRow(label: "may_mutate after", value: r.mayMutateAfter ? "true (active writer)" : "false (read-only replica)", monospaced: true)
-                            DetailRow(label: "Verify report", value: r.verifyMessage)
-                        }
-                    } else {
-                        Card {
-                            EmptyStateView(
-                                "No transfers yet",
-                                message: "Sketch on the canvas and click Continue on a nearby device, or run Try Local Hand-Off (LOCAL).",
-                                systemImage: "arrow.up.forward.app"
-                            )
-                        }
-                    }
+                    Divider()
 
-                    if model.receiptHistory.count > 1 {
-                        CardSection("Transfer History", systemImage: "clock") {
-                            VStack(alignment: .leading, spacing: DS.Space.xs) {
-                                ForEach(model.receiptHistory) { item in
-                                    HStack {
-                                        Text(item.toastHeadline)
-                                            .font(.caption.monospaced())
-                                            .lineLimit(1)
-                                        Spacer()
-                                        StatusPill(text: item.evidenceLabel, tone: item.evidenceClass == "physical" ? .info : .warning)
-                                    }
-                                    if item.id != model.receiptHistory.last?.id {
-                                        Divider()
-                                    }
-                                }
+                    DetailRow(label: "Device", value: r.peerName)
+                    DetailRow(label: "Direction", value: r.direction.rawValue)
+                    DetailRow(label: "Duration", value: CarryFormat.milliseconds(r.elapsedMS), monospaced: true)
+                    DetailRow(label: "Transferred", value: CarryFormat.bytes(r.totalBytes), monospaced: true)
+                    DetailRow(label: "Canvas status", value: model.authority.pillTitle)
+
+                    DisclosureGroup("Verification fingerprint", isExpanded: $showVerification) {
+                        VStack(alignment: .leading, spacing: DS.Space.xs) {
+                            DetailRow(label: "SHA-256", value: r.shortHash + "…", monospaced: true)
+                            DetailRow(label: "Revision", value: "v\(model.document.revision)", monospaced: true)
+                            if r.isLocalOnly {
+                                Text("Local Preview runs on this Mac only and does not cross Wi-Fi to another device.")
+                                    .font(.caption2)
+                                    .foregroundStyle(DS.inkSecondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
+                        .padding(.top, DS.Space.xs)
                     }
-
-                    Text("DISCLOSURE (§2/§30): Local loopback runs are LOCAL evidence on one machine; non-loopback LAN hand-offs are PHYSICAL cross-device evidence over TLS 1.3. Neither claims a supported platform until §30 passes on real hardware.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(DS.inkSecondary)
                 }
-                .padding(DS.Space.l)
+            } else {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("No transfers yet")
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(DS.inkPrimary)
+                    Text("Sketch on the canvas and click Continue on a nearby device, or try Local Preview.")
+                        .font(.caption)
+                        .foregroundStyle(DS.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .frame(width: 580, height: 540)
+        .padding(DS.Space.l)
+        .frame(width: 340)
     }
 }
 

@@ -1,14 +1,17 @@
 /*
- * DesignSystem.swift — Carry-On's production design system for macOS.
+ * DesignSystem.swift — "The Relay Studio" design system for Carry-On on macOS.
  *
- * Follows the Apple Human Interface Guidelines:
- *  - Liquid Glass (macOS 26+) is used only in the functional layer (floating
- *    action bars, toolbar-style controls) — never on content surfaces.
- *  - Content lives on grouped, quiet surfaces with concentric corner radii.
- *  - Semantic colors + system text styles, so Dark Mode, Increase Contrast and
- *    Dynamic Type keep working.
- * Every glass API is gated by compiler + availability; older SDKs and older
- * macOS releases fall back to standard materials and bordered buttons.
+ * Visual language:
+ *  - One locked accent: International Relay Vermilion (#FF4F17 / #FF6433).
+ *  - One warm neutral family: Alabaster surround (#F5F3EE) & Archival paper
+ *    (#FFFDF9) in Light Mode; Studio Obsidian (#0B0B0C / #171719) in Dark Mode.
+ *  - Semantic status only: Emerald (active writer), Amber (read-only lock),
+ *    Crimson (error / destructive).
+ *  - One continuous squircle shape scale: Capsule (CTAs & pills), 24pt (artboards
+ *    & hero sheets), 14pt (cards & grouped sections), 10pt (chips & swatches).
+ *  - macOS 26 Liquid Glass in the functional layer (floating docks, pills,
+ *    toolbars) gated by `#if compiler(>=6.2)` AND `if #available(macOS 26.0, *)`,
+ *    with crisp material + specular-rim fallbacks on macOS 14–15.
  */
 
 import AppKit
@@ -27,54 +30,150 @@ enum DS {
         static let xxl: CGFloat = 32
     }
 
+    /// Unified continuous squircle shape scale.
     enum Radius {
-        static let s: CGFloat = 8
-        static let m: CGFloat = 12
-        static let l: CGFloat = 16
-        static let xl: CGFloat = 22
+        /// Compact chips, swatches, inline badges.
+        static let chip: CGFloat = 10
+        static let s: CGFloat = 10
+        /// Cards & grouped sections.
+        static let card: CGFloat = 14
+        static let m: CGFloat = 14
+        static let l: CGFloat = 14
+        /// Artboards & hero sheets.
+        static let hero: CGFloat = 24
+        static let xl: CGFloat = 24
     }
 
     /// Readable line length for content panes.
-    static let contentMaxWidth: CGFloat = 980
+    static let contentMaxWidth: CGFloat = 920
 
-    /// Brand tint — calm teal, shared with the Android brand palette.
-    static let brand = Color(red: 0.13, green: 0.60, blue: 0.52)
-    static let brandDeep = Color(red: 0.07, green: 0.38, blue: 0.55)
+    // MARK: Locked Accent — International Relay Vermilion
+
+    static let brand = adaptive(
+        light: NSColor(srgbRed: 1.0, green: 79.0 / 255.0, blue: 23.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 1.0, green: 100.0 / 255.0, blue: 51.0 / 255.0, alpha: 1.0)
+    )
+
+    static let brandDeep = adaptive(
+        light: NSColor(srgbRed: 0.851, green: 0.239, blue: 0.043, alpha: 1.0),
+        dark: NSColor(srgbRed: 0.910, green: 0.322, blue: 0.133, alpha: 1.0)
+    )
+
     static let brandGradient = LinearGradient(
-        colors: [Color(red: 0.16, green: 0.68, blue: 0.58), Color(red: 0.08, green: 0.42, blue: 0.60)],
-        startPoint: .topLeading, endPoint: .bottomTrailing)
+        colors: [
+            Color(red: 1.0, green: 0.37, blue: 0.15),
+            Color(red: 0.92, green: 0.25, blue: 0.06),
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
 
-    /// Raised content surface (cards) — adapts to light/dark and contrast.
-    static let surface = Color(nsColor: .controlBackgroundColor)
-    /// Hairline used around cards.
-    static let hairline = Color.primary.opacity(0.08)
+    // MARK: Warm Neutral Family (Light & Dark)
+
+    /// Canvas & page surround: #F5F3EE (Light) / #0B0B0C (Dark).
+    static let surround = adaptive(
+        light: NSColor(srgbRed: 245.0 / 255.0, green: 243.0 / 255.0, blue: 238.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 11.0 / 255.0, green: 11.0 / 255.0, blue: 12.0 / 255.0, alpha: 1.0)
+    )
+
+    /// Raised card & sheet surface: #FFFFFF (Light) / #171719 (Dark).
+    static let sheet = adaptive(
+        light: NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 23.0 / 255.0, green: 23.0 / 255.0, blue: 25.0 / 255.0, alpha: 1.0)
+    )
+
+    /// Alias kept for surface consistency.
+    static let surface = sheet
+
+    /// Recessed secondary control surface: #ECE9E2 (Light) / #222225 (Dark).
+    static let secondarySurface = adaptive(
+        light: NSColor(srgbRed: 236.0 / 255.0, green: 233.0 / 255.0, blue: 226.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 34.0 / 255.0, green: 34.0 / 255.0, blue: 37.0 / 255.0, alpha: 1.0)
+    )
+
+    /// Subtle hairline border: primary 8% (Light) / white 11% (Dark).
+    static let hairline = adaptive(
+        light: NSColor.black.withAlphaComponent(0.08),
+        dark: NSColor.white.withAlphaComponent(0.11)
+    )
+
+    /// Primary editorial ink: #141413 (Light) / #F6F5F1 (Dark).
+    static let inkPrimary = adaptive(
+        light: NSColor(srgbRed: 20.0 / 255.0, green: 20.0 / 255.0, blue: 19.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 246.0 / 255.0, green: 245.0 / 255.0, blue: 241.0 / 255.0, alpha: 1.0)
+    )
+
+    /// Secondary ink: #6B6862 (Light) / #9A968E (Dark).
+    static let inkSecondary = adaptive(
+        light: NSColor(srgbRed: 107.0 / 255.0, green: 104.0 / 255.0, blue: 98.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 154.0 / 255.0, green: 150.0 / 255.0, blue: 142.0 / 255.0, alpha: 1.0)
+    )
+
+    // MARK: Archival Studio Paper (Matches Android 1:1)
+
+    /// Archival warm white drafting paper: #FFFDF9.
+    static let studioPaper = Color(red: 1.0, green: 253.0 / 255.0, blue: 249.0 / 255.0)
+    /// Subtle studio dot grid: #E6E2D8.
+    static let studioDotGrid = Color(red: 230.0 / 255.0, green: 226.0 / 255.0, blue: 216.0 / 255.0)
+
+    // MARK: Semantic Status Only
+
+    /// Active Writer Emerald: #28CD41 (Light) / #30D158 (Dark).
+    static let emerald = adaptive(
+        light: NSColor(srgbRed: 40.0 / 255.0, green: 205.0 / 255.0, blue: 65.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 48.0 / 255.0, green: 209.0 / 255.0, blue: 88.0 / 255.0, alpha: 1.0)
+    )
+
+    /// Read-Only Lock Amber: #FF9500 (Light) / #FF9F0A (Dark).
+    static let amber = adaptive(
+        light: NSColor(srgbRed: 1.0, green: 149.0 / 255.0, blue: 0.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 1.0, green: 159.0 / 255.0, blue: 10.0 / 255.0, alpha: 1.0)
+    )
+
+    /// Error Crimson: #FF3B30 (Light) / #FF453A (Dark).
+    static let crimson = adaptive(
+        light: NSColor(srgbRed: 1.0, green: 59.0 / 255.0, blue: 48.0 / 255.0, alpha: 1.0),
+        dark: NSColor(srgbRed: 1.0, green: 69.0 / 255.0, blue: 58.0 / 255.0, alpha: 1.0)
+    )
+
+    private static func adaptive(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        })
+    }
 }
 
-// MARK: - Semantic tone
+// MARK: - Semantic Tone
 
 enum StatusTone {
     case neutral, info, success, warning, danger
 
     var color: Color {
         switch self {
-        case .neutral: return .secondary
+        case .neutral: return DS.inkSecondary
         case .info: return DS.brand
-        case .success: return .green
-        case .warning: return .orange
-        case .danger: return .red
+        case .success: return DS.emerald
+        case .warning: return DS.amber
+        case .danger: return DS.crimson
         }
     }
 }
 
 // MARK: - Surfaces
 
-/// A quiet, grouped content surface.
+/// A quiet, elevated content surface on the warm neutral sheet token.
 struct Card<Content: View>: View {
     private let padding: CGFloat
+    private let cornerRadius: CGFloat
     private let content: Content
 
-    init(padding: CGFloat = DS.Space.l, @ViewBuilder content: () -> Content) {
+    init(
+        padding: CGFloat = DS.Space.l,
+        cornerRadius: CGFloat = DS.Radius.card,
+        @ViewBuilder content: () -> Content
+    ) {
         self.padding = padding
+        self.cornerRadius = cornerRadius
         self.content = content()
     }
 
@@ -82,12 +181,12 @@ struct Card<Content: View>: View {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.surface, in: RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous))
+            .background(DS.sheet, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: DS.Radius.l, style: .continuous)
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(DS.hairline, lineWidth: 1)
             )
-            .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
+            .shadow(color: .black.opacity(0.045), radius: 8, y: 3)
     }
 }
 
@@ -98,9 +197,12 @@ struct CardSection<Accessory: View, Content: View>: View {
     private let accessory: Accessory
     private let content: Content
 
-    init(_ title: String, systemImage: String? = nil,
-         @ViewBuilder accessory: () -> Accessory,
-         @ViewBuilder content: () -> Content) {
+    init(
+        _ title: String,
+        systemImage: String? = nil,
+        @ViewBuilder accessory: () -> Accessory,
+        @ViewBuilder content: () -> Content
+    ) {
         self.title = title
         self.systemImage = systemImage
         self.accessory = accessory()
@@ -113,10 +215,13 @@ struct CardSection<Accessory: View, Content: View>: View {
                 HStack(spacing: DS.Space.s) {
                     if let systemImage {
                         Image(systemName: systemImage)
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(DS.brand)
                             .imageScale(.medium)
                     }
-                    Text(title).font(.headline)
+                    Text(title)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(DS.inkPrimary)
                     Spacer(minLength: DS.Space.s)
                     accessory
                 }
@@ -132,17 +237,21 @@ extension CardSection where Accessory == EmptyView {
     }
 }
 
-// MARK: - Page chrome
+// MARK: - Page Chrome
 
-/// Large page header: brand glyph tile, title, subtitle, trailing accessory.
+/// Editorial page header: crisp Vermilion symbol mark, display title, subtitle, trailing accessory.
 struct PageHeader<Accessory: View>: View {
     let title: String
     let subtitle: String
     let systemImage: String
     private let accessory: Accessory
 
-    init(_ title: String, subtitle: String, systemImage: String,
-         @ViewBuilder accessory: () -> Accessory) {
+    init(
+        _ title: String,
+        subtitle: String,
+        systemImage: String,
+        @ViewBuilder accessory: () -> Accessory
+    ) {
         self.title = title
         self.subtitle = subtitle
         self.systemImage = systemImage
@@ -151,14 +260,15 @@ struct PageHeader<Accessory: View>: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: DS.Space.l) {
-            GlyphTile(systemImage: systemImage, size: 46)
+            GlyphTile(systemImage: systemImage, size: 42)
             VStack(alignment: .leading, spacing: DS.Space.xxs) {
                 Text(title)
-                    .font(.largeTitle.weight(.bold))
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(DS.inkPrimary)
                     .accessibilityAddTraits(.isHeader)
                 Text(subtitle)
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
+                    .font(.callout)
+                    .foregroundStyle(DS.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: DS.Space.l)
@@ -173,24 +283,28 @@ extension PageHeader where Accessory == EmptyView {
     }
 }
 
-/// Rounded brand-gradient tile carrying an SF Symbol (app-icon language).
+/// Crisp Relay Vermilion squircle tile carrying a medium-weight SF Symbol.
 struct GlyphTile: View {
     let systemImage: String
     var size: CGFloat = 36
-    var gradient: LinearGradient = DS.brandGradient
 
     var body: some View {
+        let radius: CGFloat = size >= 40 ? DS.Radius.card : DS.Radius.chip
         Image(systemName: systemImage)
-            .font(.system(size: size * 0.46, weight: .semibold))
+            .font(.system(size: size * 0.45, weight: .medium))
             .foregroundStyle(.white)
             .frame(width: size, height: size)
-            .background(gradient, in: RoundedRectangle(cornerRadius: size * 0.27, style: .continuous))
-            .shadow(color: DS.brandDeep.opacity(0.25), radius: 4, y: 2)
+            .background(DS.brandGradient, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+            )
+            .shadow(color: DS.brand.opacity(0.24), radius: 6, y: 3)
             .accessibilityHidden(true)
     }
 }
 
-/// Scrollable, centered page container used by every redesigned pane.
+/// Scrollable, centered page container framed by the warm Relay surround.
 struct PageScroll<Content: View>: View {
     private let content: Content
 
@@ -208,11 +322,11 @@ struct PageScroll<Content: View>: View {
             .frame(maxWidth: DS.contentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(DS.surround.ignoresSafeArea())
     }
 }
 
-// MARK: - Status
+// MARK: - Status & Empty States
 
 struct StatusPill: View {
     let text: String
@@ -220,52 +334,28 @@ struct StatusPill: View {
     var tone: StatusTone = .neutral
 
     var body: some View {
-        HStack(spacing: DS.Space.xs) {
+        HStack(spacing: 5) {
             if let systemImage {
-                Image(systemName: systemImage).imageScale(.small)
+                Image(systemName: systemImage)
+                    .font(.caption2.weight(.medium))
             }
-            Text(text).lineLimit(1)
+            Text(text)
+                .lineLimit(1)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(tone.color)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 3)
-        .background(tone.color.opacity(0.13), in: Capsule())
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4)
+        .background(tone.color.opacity(0.12), in: Capsule())
+        .overlay(
+            Capsule()
+                .strokeBorder(tone.color.opacity(0.20), lineWidth: 0.75)
+        )
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A compact metric tile with animated numeric transitions.
-struct MetricTile: View {
-    let title: String
-    let value: String
-    let systemImage: String
-    var tone: StatusTone = .info
-
-    var body: some View {
-        Card(padding: DS.Space.m + 2) {
-            HStack(spacing: DS.Space.m) {
-                Image(systemName: systemImage)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(tone.color)
-                    .frame(width: 34, height: 34)
-                    .background(tone.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(value)
-                        .font(.title2.weight(.semibold).monospacedDigit())
-                        .contentTransition(.numericText())
-                    Text(title)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Friendly empty state for cards (ContentUnavailableView-style, card-sized).
+/// Tactile empty state with concentric warm halo and pulsing SF Symbol.
 struct EmptyStateView<Actions: View>: View {
     let title: String
     let message: String
@@ -273,8 +363,13 @@ struct EmptyStateView<Actions: View>: View {
     var showsProgress = false
     private let actions: Actions
 
-    init(_ title: String, message: String, systemImage: String, showsProgress: Bool = false,
-         @ViewBuilder actions: () -> Actions) {
+    init(
+        _ title: String,
+        message: String,
+        systemImage: String,
+        showsProgress: Bool = false,
+        @ViewBuilder actions: () -> Actions
+    ) {
         self.title = title
         self.message = message
         self.systemImage = systemImage
@@ -283,35 +378,50 @@ struct EmptyStateView<Actions: View>: View {
     }
 
     var body: some View {
-        VStack(spacing: DS.Space.s) {
+        VStack(spacing: DS.Space.m) {
             ZStack {
-                Circle().fill(DS.brand.opacity(0.10)).frame(width: 56, height: 56)
+                Circle()
+                    .fill(DS.brand.opacity(0.06))
+                    .frame(width: 78, height: 78)
+                Circle()
+                    .fill(DS.brand.opacity(0.11))
+                    .frame(width: 54, height: 54)
                 Image(systemName: systemImage)
-                    .font(.system(size: 24, weight: .medium))
+                    .font(.system(size: 22, weight: .medium))
                     .foregroundStyle(DS.brand)
                     .symbolEffect(.pulse, options: .repeating, isActive: showsProgress)
             }
-            Text(title).font(.headline)
-            Text(message)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: DS.Space.xs) {
+                Text(title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(DS.inkPrimary)
+                Text(message)
+                    .font(.callout)
+                    .foregroundStyle(DS.inkSecondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 340)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             actions.padding(.top, DS.Space.xs)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, DS.Space.l)
+        .padding(.vertical, DS.Space.xl)
     }
 }
 
 extension EmptyStateView where Actions == EmptyView {
     init(_ title: String, message: String, systemImage: String, showsProgress: Bool = false) {
-        self.init(title, message: message, systemImage: systemImage, showsProgress: showsProgress,
-                  actions: { EmptyView() })
+        self.init(
+            title,
+            message: message,
+            systemImage: systemImage,
+            showsProgress: showsProgress,
+            actions: { EmptyView() }
+        )
     }
 }
 
-/// Callout for errors and important notes.
+/// Semantic callout for errors and notices.
 struct Callout: View {
     let title: String
     let message: String
@@ -322,126 +432,32 @@ struct Callout: View {
         HStack(alignment: .top, spacing: DS.Space.m) {
             Image(systemName: systemImage)
                 .foregroundStyle(tone.color)
-                .font(.title3)
+                .font(.title3.weight(.medium))
             VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                Text(title).font(.headline)
+                Text(title)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(DS.inkPrimary)
                 Text(message)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.inkSecondary)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }
         .padding(DS.Space.m)
-        .background(tone.color.opacity(0.10), in: RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous))
+        .background(tone.color.opacity(0.10), in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: DS.Radius.m, style: .continuous)
-                .strokeBorder(tone.color.opacity(0.25), lineWidth: 1)
+            RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                .strokeBorder(tone.color.opacity(0.24), lineWidth: 1)
         )
         .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Step track
-
-enum FlowStepState: Equatable {
-    case pending, active, done, failed
-}
-
-struct FlowStep: Identifiable, Equatable {
-    let id: Int
-    let title: String
-    let systemImage: String
-    let state: FlowStepState
-}
-
-/// Horizontal progress track for multi-step flows (Send wizard).
-struct StepTrack: View {
-    let steps: [FlowStep]
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 0) {
-            ForEach(steps) { step in
-                StepNode(step: step)
-                if step.id != steps.last?.id {
-                    Capsule()
-                        .fill(step.state == .done ? DS.brand : Color.secondary.opacity(0.22))
-                        .frame(height: 3)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, DS.Space.s)
-                        .padding(.top, 17)
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-}
-
-private struct StepNode: View {
-    let step: FlowStep
-
-    private var fill: Color {
-        switch step.state {
-        case .done: return DS.brand
-        case .active: return DS.brand.opacity(0.16)
-        case .failed: return .red
-        case .pending: return Color.secondary.opacity(0.12)
-        }
-    }
-
-    private var glyph: String {
-        switch step.state {
-        case .done: return "checkmark"
-        case .failed: return "xmark"
-        default: return step.systemImage
-        }
-    }
-
-    private var glyphColor: Color {
-        switch step.state {
-        case .done, .failed: return .white
-        case .active: return DS.brand
-        case .pending: return .secondary
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: DS.Space.xs + 2) {
-            ZStack {
-                Circle().fill(fill)
-                if step.state == .active {
-                    Circle().strokeBorder(DS.brand, lineWidth: 2)
-                }
-                Image(systemName: glyph)
-                    .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(glyphColor)
-                    .contentTransition(.symbolEffect(.replace))
-            }
-            .frame(width: 36, height: 36)
-            Text(step.title)
-                .font(.caption.weight(step.state == .active ? .semibold : .regular))
-                .foregroundStyle(step.state == .pending ? .secondary : .primary)
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(step.title): \(accessibilityState)")
-    }
-
-    private var accessibilityState: String {
-        switch step.state {
-        case .done: return "done"
-        case .active: return "current step"
-        case .failed: return "failed"
-        case .pending: return "not started"
-        }
-    }
-}
-
 // MARK: - Rows
 
-/// Device row used by Home, Send and Devices.
+/// Clean device row shared across Files and Devices.
 struct DeviceRow<Trailing: View>: View {
     let device: DeviceItem
     var selected = false
@@ -456,20 +472,28 @@ struct DeviceRow<Trailing: View>: View {
     var body: some View {
         HStack(spacing: DS.Space.m) {
             Image(systemName: device.symbol)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(selected ? Color.white : DS.brand)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(selected ? Color.white : DS.inkPrimary)
                 .frame(width: 38, height: 38)
-                .background(selected ? AnyShapeStyle(DS.brandGradient) : AnyShapeStyle(DS.brand.opacity(0.11)),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(device.name).font(.body.weight(.medium)).lineLimit(1)
-                Text(device.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .background(
+                    selected ? AnyShapeStyle(DS.brandGradient) : AnyShapeStyle(DS.secondarySurface),
+                    in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous)
+                )
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(DS.inkPrimary)
+                    .lineLimit(1)
+                Text(device.detail)
+                    .font(.caption)
+                    .foregroundStyle(DS.inkSecondary)
+                    .lineLimit(1)
             }
             Spacer(minLength: DS.Space.s)
             StatusPill(text: device.status.title, systemImage: device.status.symbol, tone: device.status.tone)
             trailing
         }
-        .padding(.vertical, DS.Space.xs)
+        .padding(.vertical, DS.Space.xs + 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }
@@ -481,38 +505,7 @@ extension DeviceRow where Trailing == EmptyView {
     }
 }
 
-/// Session/activity row.
-struct SessionRow: View {
-    let item: SessionItem
-
-    var body: some View {
-        HStack(spacing: DS.Space.m) {
-            Image(systemName: item.symbol)
-                .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(item.tone.color)
-                .frame(width: 34, height: 34)
-                .background(item.tone.color.opacity(0.12), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.body.weight(.medium)).lineLimit(1)
-                Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: DS.Space.s)
-            VStack(alignment: .trailing, spacing: 2) {
-                // §16.2 state names are shown verbatim (claim-label law).
-                StatusPill(text: item.state.rawValue, tone: item.tone)
-                if let when = item.when {
-                    Text(when, format: .relative(presentation: .named))
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-            }
-        }
-        .padding(.vertical, DS.Space.xs)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// Two-column key/value row for detail cards.
+/// Two-column key/value row for popovers and settings.
 struct DetailRow: View {
     let label: String
     let value: String
@@ -522,82 +515,226 @@ struct DetailRow: View {
         LabeledContent(label) {
             Text(value)
                 .font(monospaced ? .callout.monospaced() : .callout)
-                .foregroundStyle(.primary)
+                .foregroundStyle(DS.inkPrimary)
                 .textSelection(.enabled)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
         .font(.callout)
-        .foregroundStyle(.secondary)
+        .foregroundStyle(DS.inkSecondary)
     }
 }
 
-/// "Technical details" disclosure — keeps §-references and engine internals
-/// available for engineers without crowding the primary flow.
-struct TechnicalDetails<Content: View>: View {
-    var title = "Technical details"
-    @State private var expanded = false
+// MARK: - Tactile Button Styles (macOS 14–15 fallback + dock controls)
+
+struct RelayProminentButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var horizontalPadding: CGFloat {
+        switch controlSize {
+        case .mini, .small: return 11
+        case .large, .extraLarge: return 18
+        default: return 15
+        }
+    }
+
+    private var verticalPadding: CGFloat {
+        switch controlSize {
+        case .mini, .small: return 5
+        case .large, .extraLarge: return 9
+        default: return 7
+        }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font((controlSize == .small || controlSize == .mini) ? .caption.weight(.semibold) : .callout.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background(
+                Capsule().fill(DS.brand)
+            )
+            .overlay(
+                Capsule()
+                    .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+            )
+            .shadow(color: DS.brand.opacity(isEnabled ? 0.30 : 0.0), radius: 10, y: 4)
+            .opacity(isEnabled ? (configuration.isPressed ? 0.90 : 1.0) : 0.45)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+struct RelaySecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.controlSize) private var controlSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var horizontalPadding: CGFloat {
+        switch controlSize {
+        case .mini, .small: return 10
+        case .large, .extraLarge: return 16
+        default: return 13
+        }
+    }
+
+    private var verticalPadding: CGFloat {
+        switch controlSize {
+        case .mini, .small: return 5
+        case .large, .extraLarge: return 8
+        default: return 6
+        }
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font((controlSize == .small || controlSize == .mini) ? .caption.weight(.medium) : .callout.weight(.medium))
+            .foregroundStyle(DS.inkPrimary)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.vertical, verticalPadding)
+            .background(Capsule().fill(DS.secondarySurface))
+            .overlay(Capsule().strokeBorder(DS.hairline, lineWidth: 1))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.80 : 1.0) : 0.45)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.97 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.72), value: configuration.isPressed)
+    }
+}
+
+/// Tactile press spring for floating dock tools and swatches.
+struct TactilePressButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.92 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.68), value: configuration.isPressed)
+    }
+}
+
+// MARK: - macOS 26 Liquid Glass Cluster & Modifiers
+
+/// Groups nearby Liquid Glass controls so their lenses blend and morph fluidly
+/// on macOS 26+, while rendering cleanly as a plain container on macOS 14–15.
+struct LiquidGlassCluster<Content: View>: View {
+    private let spacing: CGFloat
     private let content: Content
 
-    init(_ title: String = "Technical details", @ViewBuilder content: () -> Content) {
-        self.title = title
+    init(spacing: CGFloat = 12, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing
         self.content = content()
     }
 
     var body: some View {
-        Card(padding: DS.Space.m) {
-            DisclosureGroup(isExpanded: $expanded) {
-                VStack(alignment: .leading, spacing: DS.Space.m) {
-                    content
-                }
-                .padding(.top, DS.Space.s)
-            } label: {
-                Label(title, systemImage: "wrench.and.screwdriver")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *) {
+            GlassEffectContainer(spacing: spacing) {
+                content
             }
+        } else {
+            content
         }
+        #else
+        content
+        #endif
     }
 }
 
-// MARK: - Liquid Glass compatibility
+private extension View {
+    func fallbackGlassPill() -> some View {
+        self
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.45), DS.hairline],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+            .shadow(color: .black.opacity(0.04), radius: 2, y: 1)
+    }
+
+    func fallbackGlassSurface(cornerRadius: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background(.regularMaterial, in: shape)
+            .overlay(
+                shape
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(0.38), DS.hairline],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: .black.opacity(0.11), radius: 16, y: 6)
+            .shadow(color: .black.opacity(0.04), radius: 3, y: 1)
+    }
+}
 
 #if compiler(>=6.2)
 extension View {
-    /// Floating functional-layer surface: Liquid Glass on macOS 26+,
-    /// a standard material elsewhere.
+    /// Capsule Liquid Glass pill on macOS 26+, ultra-thin material with specular top highlight on macOS 14–15.
     @ViewBuilder
-    func floatingSurface(cornerRadius: CGFloat = DS.Radius.xl) -> some View {
+    func liquidGlassPill(interactive: Bool = false) -> some View {
         if #available(macOS 26.0, *) {
-            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            if interactive {
+                self.glassEffect(.regular.interactive(), in: Capsule())
+            } else {
+                self.glassEffect(.regular, in: Capsule())
+            }
         } else {
-            self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(DS.hairline))
-                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+            self.fallbackGlassPill()
         }
     }
 
-    /// The primary call to action.
+    /// Rounded-squircle Liquid Glass surface on macOS 26+, material + hairline on macOS 14–15.
+    @ViewBuilder
+    func liquidGlassSurface(cornerRadius: CGFloat = DS.Radius.hero) -> some View {
+        if #available(macOS 26.0, *) {
+            self.glassEffect(.regular, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else {
+            self.fallbackGlassSurface(cornerRadius: cornerRadius)
+        }
+    }
+
+    /// Floating functional-layer surface alias.
+    func floatingSurface(cornerRadius: CGFloat = DS.Radius.hero) -> some View {
+        self.liquidGlassSurface(cornerRadius: cornerRadius)
+    }
+
+    /// Primary Relay Vermilion CTA: `.glassProminent` on macOS 26+, spring capsule on macOS 14–15.
     @ViewBuilder
     func primaryActionStyle() -> some View {
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glassProminent)
+                .tint(DS.brand)
         } else {
-            self.buttonStyle(.borderedProminent)
+            self.buttonStyle(RelayProminentButtonStyle())
         }
     }
 
-    /// Secondary actions next to a primary one.
+    /// Secondary glass / warm neutral capsule CTA.
     @ViewBuilder
     func secondaryActionStyle() -> some View {
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glass)
         } else {
-            self.buttonStyle(.bordered)
+            self.buttonStyle(RelaySecondaryButtonStyle())
         }
     }
 
-    /// Mirrors hero content under the floating sidebar (macOS 26+).
+    /// Extends hero content beneath the floating sidebar on macOS 26+.
     @ViewBuilder
     func extendsUnderSidebar() -> some View {
         if #available(macOS 26.0, *) {
@@ -609,18 +746,24 @@ extension View {
 }
 #else
 extension View {
-    func floatingSurface(cornerRadius: CGFloat = DS.Radius.xl) -> some View {
-        self.background(.regularMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).strokeBorder(DS.hairline))
-            .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    func liquidGlassPill(interactive: Bool = false) -> some View {
+        self.fallbackGlassPill()
+    }
+
+    func liquidGlassSurface(cornerRadius: CGFloat = DS.Radius.hero) -> some View {
+        self.fallbackGlassSurface(cornerRadius: cornerRadius)
+    }
+
+    func floatingSurface(cornerRadius: CGFloat = DS.Radius.hero) -> some View {
+        self.fallbackGlassSurface(cornerRadius: cornerRadius)
     }
 
     func primaryActionStyle() -> some View {
-        self.buttonStyle(.borderedProminent)
+        self.buttonStyle(RelayProminentButtonStyle())
     }
 
     func secondaryActionStyle() -> some View {
-        self.buttonStyle(.bordered)
+        self.buttonStyle(RelaySecondaryButtonStyle())
     }
 
     func extendsUnderSidebar() -> some View {

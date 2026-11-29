@@ -1,9 +1,11 @@
 /*
- * DevicesView.swift — this Mac, devices nearby on the network, and the
- * devices you trust (paired). Pairing and revocation live here; the raw
- * topology/pairing panes stay available under Developer.
+ * DevicesView.swift — "Devices" tab: This Mac, Nearby Devices, and Trusted Devices.
+ *
+ * Pairing lives cleanly inside a modal sheet triggered by "Pair a Device" or
+ * "Pair with Code" — zero developer topology tables or raw TXT records.
  */
 
+import AppKit
 import CarryOnKit
 import SwiftUI
 
@@ -11,26 +13,33 @@ struct DevicesView: View {
     @Environment(AppState.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pendingRevoke: DeviceItem?
+    @State private var showPairingSheet = false
 
     var body: some View {
         let nearby = app.nearbyDevices
         let paired = app.pairedDevices
 
         PageScroll {
-            PageHeader("Devices",
-                       subtitle: "Devices nearby and the ones you trust.",
-                       systemImage: "laptopcomputer.and.iphone") {
+            PageHeader(
+                "Devices",
+                subtitle: "Devices on your Wi-Fi and the ones you trust.",
+                systemImage: "laptopcomputer.and.iphone"
+            ) {
                 Button {
-                    app.pane = .pairing
+                    showPairingSheet = true
                 } label: {
-                    Label("Pair New Device", systemImage: "qrcode")
+                    Label("Pair a Device", systemImage: "qrcode")
                 }
                 .controlSize(.large)
                 .primaryActionStyle()
             }
 
-            ThisMacCard(name: app.localDeviceName, pin: app.localPinShort,
-                        advertising: UIFixtures.isActive || app.discovery.advertising)
+            ThisMacCard(
+                name: app.localDeviceName,
+                pinShort: app.localPinShort,
+                pinFull: app.topology.localPin,
+                visibleNearby: UIFixtures.isActive || app.discovery.advertising || app.studio.isListening
+            )
 
             CardSection("Nearby", systemImage: "dot.radiowaves.left.and.right", accessory: {
                 if !UIFixtures.isActive && app.discovery.browsing {
@@ -38,32 +47,59 @@ struct DevicesView: View {
                 }
             }) {
                 if nearby.isEmpty {
-                    EmptyStateView("No devices nearby yet",
-                                   message: "Devices running Carry-On on this network appear automatically.",
-                                   systemImage: "antenna.radiowaves.left.and.right",
-                                   showsProgress: !reduceMotion)
+                    EmptyStateView(
+                        "Looking for nearby devices…",
+                        message: "Make sure Carry-On is open on your phone on the same Wi-Fi.",
+                        systemImage: "antenna.radiowaves.left.and.right",
+                        showsProgress: !reduceMotion
+                    ) {
+                        Button {
+                            showPairingSheet = true
+                        } label: {
+                            Label("Pair with Code", systemImage: "qrcode")
+                        }
+                        .secondaryActionStyle()
+                    }
                 } else {
                     VStack(spacing: 0) {
                         ForEach(nearby) { device in
                             DeviceRow(device: device) {
-                                Button("Send…") {
-                                    app.carry.receiverAddr = device.address ?? ""
-                                    app.pane = .send
+                                HStack(spacing: DS.Space.xs) {
+                                    Button("Studio") {
+                                        app.studio.pickPeer(device)
+                                        app.pane = .studio
+                                    }
+                                    .secondaryActionStyle()
+                                    .controlSize(.small)
+
+                                    Button("Send File") {
+                                        app.carry.receiverAddr = device.address ?? ""
+                                        app.carry.receiverName = device.name
+                                        app.pane = .files
+                                    }
+                                    .secondaryActionStyle()
+                                    .controlSize(.small)
                                 }
-                                .controlSize(.small)
                             }
-                            if device.id != nearby.last?.id { Divider() }
+                            if device.id != nearby.last?.id {
+                                Divider().padding(.leading, 52)
+                            }
                         }
                     }
                 }
             }
 
-            CardSection("Trusted devices", systemImage: "checkmark.shield") {
+            CardSection("Trusted Devices", systemImage: "checkmark.shield") {
                 if paired.isEmpty {
-                    EmptyStateView("No trusted devices",
-                                   message: "Pair once with a QR code — later transfers connect securely without a pin.",
-                                   systemImage: "key.horizontal") {
-                        Button("Pair New Device") { app.pane = .pairing }
+                    EmptyStateView(
+                        "No trusted devices yet",
+                        message: "Pair once with a QR code or 6-digit code so your devices connect automatically.",
+                        systemImage: "lock.shield"
+                    ) {
+                        Button("Pair a Device") {
+                            showPairingSheet = true
+                        }
+                        .primaryActionStyle()
                     }
                 } else {
                     VStack(spacing: 0) {
@@ -72,7 +108,7 @@ struct DevicesView: View {
                                 if device.status == .paired {
                                     Menu {
                                         if let pin = device.pin {
-                                            Text("Pin \(pin)")
+                                            Text("Fingerprint \(pin)")
                                         }
                                         Divider()
                                         Button("Revoke Trust…", role: .destructive) {
@@ -80,35 +116,54 @@ struct DevicesView: View {
                                         }
                                     } label: {
                                         Image(systemName: "ellipsis.circle")
+                                            .font(.body.weight(.medium))
+                                            .foregroundStyle(DS.inkSecondary)
                                     }
                                     .menuStyle(.borderlessButton)
                                     .menuIndicator(.hidden)
                                     .fixedSize()
-                                    .help("More actions")
+                                    .help("Device options")
                                 }
                             }
-                            if device.id != paired.last?.id { Divider() }
+                            if device.id != paired.last?.id {
+                                Divider().padding(.leading, 52)
+                            }
                         }
                     }
                 }
             }
-
-            TechnicalDetails {
-                DetailRow(label: "Service type", value: "_carryon._tcp", monospaced: true)
-                DetailRow(label: "TXT contract", value: "§18.3 minimal (pm id pr dc ch)", monospaced: true)
-                DetailRow(label: "Trust store", value: "Keychain (PLAT-002)", monospaced: true)
-                Button("Open Topology") { app.pane = .topology }
-                    .buttonStyle(.link)
-            }
         }
         .navigationTitle("Devices")
-        .onAppear { if !UIFixtures.isActive { app.discovery.startBrowsing() } }
+        .onAppear {
+            if !UIFixtures.isActive { app.discovery.startBrowsing() }
+            if app.presentPairingSheet {
+                app.presentPairingSheet = false
+                showPairingSheet = true
+            }
+        }
+        .onChange(of: app.presentPairingSheet) { _, shouldOpen in
+            if shouldOpen {
+                app.presentPairingSheet = false
+                showPairingSheet = true
+            }
+        }
         .onDisappear { if !UIFixtures.isActive { app.discovery.stopBrowsing() } }
-        .confirmationDialog("Revoke trust for \(pendingRevoke?.name ?? "this device")?",
-                            isPresented: Binding(get: { pendingRevoke != nil },
-                                                 set: { if !$0 { pendingRevoke = nil } }),
-                            titleVisibility: .visible) {
-            Button("Revoke", role: .destructive) {
+        .sheet(isPresented: $showPairingSheet, onDismiss: {
+            app.pairing.reset()
+        }) {
+            PairingView()
+                .environment(app)
+                .tint(DS.brand)
+        }
+        .confirmationDialog(
+            "Revoke trust for \(pendingRevoke?.name ?? "this device")?",
+            isPresented: Binding(
+                get: { pendingRevoke != nil },
+                set: { if !$0 { pendingRevoke = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Revoke Trust", role: .destructive) {
                 if let d = pendingRevoke, !UIFixtures.isActive,
                    let record = app.topology.records.first(where: { $0.pin_hex == d.id }) {
                     app.topology.revoke(record)
@@ -116,31 +171,53 @@ struct DevicesView: View {
                 pendingRevoke = nil
             }
         } message: {
-            Text("Future connections from this device will be refused until you pair again.")
+            Text("This device will no longer be able to connect until you pair it again.")
         }
     }
 }
 
 private struct ThisMacCard: View {
     let name: String
-    let pin: String
-    let advertising: Bool
+    let pinShort: String
+    let pinFull: String
+    let visibleNearby: Bool
+    @State private var copied = false
 
     var body: some View {
         Card {
             HStack(spacing: DS.Space.l) {
-                GlyphTile(systemImage: "laptopcomputer", size: 52)
-                VStack(alignment: .leading, spacing: DS.Space.xxs) {
-                    Text(name).font(.title3.weight(.semibold))
-                    Text("Device pin \(pin)")
-                        .font(.callout.monospaced())
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                GlyphTile(systemImage: "laptopcomputer", size: 48)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(DS.inkPrimary)
+                    HStack(spacing: DS.Space.s) {
+                        Text("Fingerprint \(pinShort)")
+                            .font(.caption.monospaced())
+                            .foregroundStyle(DS.inkSecondary)
+                            .textSelection(.enabled)
+                        if !pinFull.isEmpty {
+                            Button(copied ? "Copied" : "Copy") {
+                                NSPasteboard.general.clearContents()
+                                NSPasteboard.general.setString(pinFull, forType: .string)
+                                copied = true
+                                Task {
+                                    try? await Task.sleep(nanoseconds: 1_400_000_000)
+                                    copied = false
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(DS.brand)
+                        }
+                    }
                 }
                 Spacer()
-                StatusPill(text: advertising ? "Visible to nearby devices" : "Not advertising",
-                           systemImage: advertising ? "eye" : "eye.slash",
-                           tone: advertising ? .success : .neutral)
+                StatusPill(
+                    text: visibleNearby ? "Ready nearby" : "Standby",
+                    systemImage: visibleNearby ? "wifi" : "moon.zzz",
+                    tone: visibleNearby ? .success : .neutral
+                )
             }
         }
     }

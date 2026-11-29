@@ -6,16 +6,13 @@
  * `StudioDescriptor` match the Android Studio implementation 1:1. Every field
  * crossing the wire is pure data (no executable paths, class names, or shell
  * strings — spec §3.8).
- *
- * Claim-label law (§2): every receipt carries an explicit evidence class
- * (`physical` only for non-loopback LAN peers; `local` for 127.0.0.1 loopback).
  */
 
 import CarryOnKit
 import Foundation
 import SwiftUI
 
-// MARK: - Tool & palette
+// MARK: - Tool & Palette
 
 enum CanvasToolKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case pen
@@ -64,13 +61,13 @@ struct StudioColorSwatch: Identifiable, Equatable, Sendable {
     var id: String { hex }
     var color: Color { Color(studioHex: hex) }
 
-    /// Curated Apple HIG Studio palette (shared 1:1 with Android).
+    /// Curated studio ink palette (compatible with Android Studio).
     static let all: [StudioColorSwatch] = [
-        StudioColorSwatch(hex: "#1C1C1E", name: "Ink"),
-        StudioColorSwatch(hex: "#007AFF", name: "Blue"),
-        StudioColorSwatch(hex: "#FF3B30", name: "Coral Red"),
-        StudioColorSwatch(hex: "#34C759", name: "Emerald"),
-        StudioColorSwatch(hex: "#FF9500", name: "Tangerine"),
+        StudioColorSwatch(hex: "#141413", name: "Graphite Ink"),
+        StudioColorSwatch(hex: "#FF4F17", name: "Vermilion"),
+        StudioColorSwatch(hex: "#007AFF", name: "Cobalt"),
+        StudioColorSwatch(hex: "#28CD41", name: "Emerald"),
+        StudioColorSwatch(hex: "#FF9500", name: "Amber"),
         StudioColorSwatch(hex: "#5856D6", name: "Indigo"),
     ]
 }
@@ -111,14 +108,14 @@ enum StudioBrushSize: CaseIterable, Identifiable, Equatable, Sendable {
     }
 }
 
-// MARK: - Wire document schema (`org.carryon.studio.v1`)
+// MARK: - Wire Document Schema (`org.carryon.studio.v1`)
 
 struct CanvasToolState: Codable, Equatable, Sendable {
     var color: String
     var width: Double
     var kind: CanvasToolKind
 
-    init(color: String = "#007AFF", width: Double = 0.009, kind: CanvasToolKind = .pen) {
+    init(color: String = "#141413", width: Double = 0.009, kind: CanvasToolKind = .pen) {
         self.color = color
         self.width = width
         self.kind = kind
@@ -130,7 +127,7 @@ struct CanvasToolState: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#007AFF"
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#141413"
         let rawW = try c.decodeIfPresent(Double.self, forKey: .width) ?? 0.009
         width = rawW.isFinite ? max(0.001, min(0.1, rawW)) : 0.009
         kind = try c.decodeIfPresent(CanvasToolKind.self, forKey: .kind) ?? .pen
@@ -170,7 +167,7 @@ struct CanvasStroke: Codable, Equatable, Identifiable, Sendable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
-        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#1C1C1E"
+        color = try c.decodeIfPresent(String.self, forKey: .color) ?? "#141413"
         let rawW = try c.decodeIfPresent(Double.self, forKey: .width) ?? 0.009
         width = rawW.isFinite ? max(0.001, min(0.1, rawW)) : 0.009
         kind = try c.decodeIfPresent(CanvasToolKind.self, forKey: .kind) ?? .pen
@@ -221,9 +218,9 @@ struct CanvasDocument: Codable, Equatable, Sendable {
     init(
         v: Int = 1,
         id: String = "studio-canvas-1",
-        title: String = "Carry-On Studio",
+        title: String = "Untitled Canvas",
         note: String = "",
-        bg: String = "#FFFFFF",
+        bg: String = "#FFFDF9",
         tool: CanvasToolState = CanvasToolState(),
         strokes: [CanvasStroke] = [],
         revision: UInt64 = 1,
@@ -244,9 +241,9 @@ struct CanvasDocument: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         v = try c.decodeIfPresent(Int.self, forKey: .v) ?? 1
         id = try c.decodeIfPresent(String.self, forKey: .id) ?? "studio-canvas-1"
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Carry-On Studio"
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? "Untitled Canvas"
         note = try c.decodeIfPresent(String.self, forKey: .note) ?? ""
-        bg = try c.decodeIfPresent(String.self, forKey: .bg) ?? "#FFFFFF"
+        bg = try c.decodeIfPresent(String.self, forKey: .bg) ?? "#FFFDF9"
         tool = try c.decodeIfPresent(CanvasToolState.self, forKey: .tool) ?? CanvasToolState()
         strokes = try c.decodeIfPresent([CanvasStroke].self, forKey: .strokes) ?? []
         revision = try c.decodeIfPresent(UInt64.self, forKey: .revision) ?? 1
@@ -263,73 +260,73 @@ struct CanvasDocument: Codable, Equatable, Sendable {
         try JSONDecoder().decode(CanvasDocument.self, from: data)
     }
 
-    /// Deterministic sample sketch for `--snapshots` UI screenshots (never touches FFI).
+    /// Deterministic sample sketch for `--snapshots` UI screenshots.
     static func fixtureSample() -> CanvasDocument {
         CanvasDocument(
             v: 1,
             id: "studio-canvas-1",
-            title: "Product Flow Sketch",
-            note: "Drafting L4 authority transfer — continue sketching on Pixel 9 Pro.",
-            bg: "#FFFFFF",
-            tool: CanvasToolState(color: "#007AFF", width: 0.009, kind: .pen),
+            title: "Cabin Floorplan Sketch",
+            note: "South terrace opening — continuing sketch on Pixel 9 Pro.",
+            bg: "#FFFDF9",
+            tool: CanvasToolState(color: "#FF4F17", width: 0.009, kind: .pen),
             strokes: [
-                // Smooth highlighter accent band
+                // Warm highlighter band
                 CanvasStroke(
                     id: "s-1",
                     color: "#FF9500",
-                    width: 0.014,
+                    width: 0.015,
                     kind: .marker,
                     points: [
-                        [0.16, 0.34], [0.24, 0.33], [0.33, 0.335], [0.42, 0.34]
+                        [0.16, 0.30], [0.26, 0.295], [0.36, 0.30], [0.46, 0.305]
                     ]
                 ),
-                // Left device box sketch
+                // Main studio room outline
                 CanvasStroke(
                     id: "s-2",
-                    color: "#1C1C1E",
+                    color: "#141413",
                     width: 0.008,
                     kind: .pen,
                     points: [
-                        [0.14, 0.42], [0.38, 0.42], [0.38, 0.68], [0.14, 0.68], [0.14, 0.42]
+                        [0.16, 0.38], [0.44, 0.38], [0.44, 0.72], [0.16, 0.72], [0.16, 0.38]
                     ]
                 ),
-                // Curved hand-off arrow in Apple Blue
+                // Vermilion sightline arrow
                 CanvasStroke(
                     id: "s-3",
-                    color: "#007AFF",
+                    color: "#FF4F17",
                     width: 0.010,
                     kind: .pen,
                     points: [
-                        [0.42, 0.54], [0.47, 0.48], [0.53, 0.47], [0.58, 0.52]
+                        [0.47, 0.54], [0.52, 0.48], [0.58, 0.47], [0.63, 0.52]
                     ]
                 ),
                 CanvasStroke(
                     id: "s-4",
-                    color: "#007AFF",
+                    color: "#FF4F17",
                     width: 0.010,
                     kind: .pen,
                     points: [
-                        [0.555, 0.485], [0.585, 0.522], [0.548, 0.545]
+                        [0.605, 0.485], [0.635, 0.522], [0.598, 0.545]
                     ]
                 ),
-                // Right phone outline in Indigo
+                // East terrace deck box
                 CanvasStroke(
                     id: "s-5",
-                    color: "#5856D6",
+                    color: "#007AFF",
                     width: 0.008,
                     kind: .pen,
                     points: [
-                        [0.64, 0.36], [0.80, 0.36], [0.80, 0.72], [0.64, 0.72], [0.64, 0.36]
+                        [0.67, 0.36], [0.83, 0.36], [0.83, 0.72], [0.67, 0.72], [0.67, 0.36]
                     ]
                 ),
-                // Checkmark inside destination phone in Emerald
+                // Approval mark inside terrace
                 CanvasStroke(
                     id: "s-6",
-                    color: "#34C759",
+                    color: "#28CD41",
                     width: 0.010,
                     kind: .pen,
                     points: [
-                        [0.69, 0.54], [0.715, 0.575], [0.76, 0.50]
+                        [0.72, 0.54], [0.745, 0.575], [0.79, 0.50]
                     ]
                 ),
             ],
@@ -339,7 +336,7 @@ struct CanvasDocument: Codable, Equatable, Sendable {
     }
 }
 
-// MARK: - Feature-negotiation descriptor (`org.carryon.studio.v1`)
+// MARK: - Feature-Negotiation Descriptor (`org.carryon.studio.v1`)
 
 struct StudioDescriptor: Sendable, Equatable {
     static let marker = "org.carryon.studio.v1"
@@ -350,7 +347,6 @@ struct StudioDescriptor: Sendable, Equatable {
     var docId: String
     var from: String
     var rev: UInt64
-    /// `"physical"` or `"local"` (§2 label law).
     var evidenceClass: String
 
     init(
@@ -384,7 +380,6 @@ struct StudioDescriptor: Sendable, Equatable {
         ]
     }
 
-    /// Strip `=`, newlines, and control characters; cap at 64 chars (§3.8 data-only).
     static func sanitize(_ raw: String, fallback: String) -> String {
         let filtered = raw.unicodeScalars.filter { scalar in
             if scalar == "=" || scalar == "\n" || scalar == "\r" { return false }
@@ -397,7 +392,6 @@ struct StudioDescriptor: Sendable, Equatable {
         return capped.isEmpty ? fallback : capped
     }
 
-    /// Fail-closed parser: refuses missing marker, malformed hash, or invalid evidence class.
     static func parse(features: [String]) -> StudioDescriptor? {
         guard features.contains(marker) else { return nil }
         var session: String?
@@ -445,7 +439,7 @@ struct StudioDescriptor: Sendable, Equatable {
     }
 }
 
-// MARK: - Authority & receipts
+// MARK: - Authority & Receipts
 
 enum StudioAuthority: Equatable, Sendable {
     case activeWriter
@@ -459,15 +453,15 @@ enum StudioAuthority: Equatable, Sendable {
 
     var pillTitle: String {
         switch self {
-        case .activeWriter: return "Active · L4 Writer"
-        case .transferring(let peer): return "Handing off to \(peer)…"
-        case .readOnly(let peer): return "Read-Only · Active on \(peer)"
+        case .activeWriter: return "Editing here"
+        case .transferring(let peer): return "Sending to \(peer)…"
+        case .readOnly(let peer): return "Editing on \(peer)"
         }
     }
 
     var pillSymbol: String {
         switch self {
-        case .activeWriter: return "checkmark.seal.fill"
+        case .activeWriter: return "pencil.circle.fill"
         case .transferring: return "arrow.triangle.2.circlepath"
         case .readOnly: return "lock.fill"
         }
@@ -486,7 +480,7 @@ struct StudioTransferReceipt: Identifiable, Equatable, Sendable {
     enum Direction: String, Sendable {
         case sent = "Sent"
         case received = "Received"
-        case localLoopback = "Local Loopback"
+        case localLoopback = "Local Preview"
     }
 
     let id: UUID
@@ -496,7 +490,6 @@ struct StudioTransferReceipt: Identifiable, Equatable, Sendable {
     let bytesSent: UInt64
     let bytesRecv: UInt64
     let docHash: String
-    /// `"physical"` or `"local"` (§2 label law).
     let evidenceClass: String
     let verifyOK: Bool
     let verifyMessage: String
@@ -510,24 +503,24 @@ struct StudioTransferReceipt: Identifiable, Equatable, Sendable {
 
     var totalBytes: UInt64 { bytesSent + bytesRecv }
     var shortHash: String { String(docHash.prefix(12)) }
-    var evidenceLabel: String { evidenceClass == "physical" ? "PHYSICAL" : "LOCAL" }
+    var isLocalOnly: Bool { evidenceClass != "physical" }
+    var transferScopeLabel: String { isLocalOnly ? "Local Preview (This Mac)" : "Direct Wi-Fi Transfer" }
 
     var toastHeadline: String {
         let timing = CarryFormat.milliseconds(elapsedMS)
         let size = CarryFormat.bytes(totalBytes)
-        let check = verifyOK ? "SHA-256 ✓" : "Verify ✗"
         switch direction {
         case .sent:
-            return "Continued on \(peerName) · \(timing) · \(size) · \(check)"
+            return "Sent to \(peerName) · \(timing) · \(size)"
         case .received:
-            return "Continued from \(peerName) · \(timing) · \(size) · \(check)"
+            return "Received from \(peerName) · \(timing) · \(size)"
         case .localLoopback:
-            return "Local Hand-Off (LOCAL) · \(timing) · \(size) · \(check)"
+            return "Local preview (this Mac) · \(timing) · \(size)"
         }
     }
 }
 
-// MARK: - Studio errors
+// MARK: - Studio Errors
 
 enum StudioError: LocalizedError, Sendable {
     case missingIdentity
@@ -546,34 +539,34 @@ enum StudioError: LocalizedError, Sendable {
     var errorDescription: String? {
         switch self {
         case .missingIdentity:
-            return "Device identity is not ready yet."
+            return "This Mac is still initializing. Try again in a moment."
         case .noTrustedPeers:
-            return "No trusted devices paired yet. Pair a device in Devices/Pairing or enter a manual 64-hex PIN."
+            return "No trusted devices paired yet. Pair a device in Devices or connect with a manual PIN."
         case .invalidAddress(let addr):
-            return "Invalid destination address '\(addr)'. Expected IPv4:port (e.g. 192.168.1.24:47110)."
+            return "Couldn't read address '\(addr)'. Use host:port, such as 192.168.1.24:47110."
         case .invalidPin:
-            return "Manual PIN must be a 64-character lowercase hex certificate fingerprint."
+            return "Enter a valid 64-character hex device PIN."
         case .encodingFailed:
-            return "Could not encode the Studio canvas to UTF-8 JSON."
+            return "Could not prepare the canvas for transfer."
         case .adapterParamsEncodingFailed:
-            return "Could not serialize org.carryon.editor adapter parameters."
-        case .importIncomplete(let raw):
-            return "Cut import did not complete cleanly: \(raw.prefix(160))"
-        case .digestMismatch(let expected, let actual):
-            return "CORE-004 digest mismatch (fail closed): expected \(expected.prefix(12))…, got \(actual.prefix(12))…."
+            return "Could not prepare the canvas session."
+        case .importIncomplete:
+            return "The canvas transfer didn't finish cleanly."
+        case .digestMismatch:
+            return "Verification failed — the received canvas was rejected."
         case .invalidDocumentJSON:
-            return "Received object was not valid UTF-8 CanvasDocument JSON."
-        case .oracleDisagreed(let detail):
-            return "session.restore oracle disagreed: \(detail)"
-        case .authorityInvariantViolated(let detail):
-            return "L4 single-writer authority invariant violated (§21.2): \(detail)"
+            return "The received canvas couldn't be read."
+        case .oracleDisagreed:
+            return "The canvas state couldn't be verified after transfer."
+        case .authorityInvariantViolated:
+            return "Could not confirm single-writer hand-off."
         case .evidenceVerificationFailed(let msg):
-            return "Evidence bundle verification failed: \(msg)"
+            return "Transfer verification failed: \(msg)"
         }
     }
 }
 
-// MARK: - Hex Color helper
+// MARK: - Hex Color Helper
 
 extension Color {
     init(studioHex hex: String) {
@@ -581,7 +574,7 @@ extension Color {
             .replacingOccurrences(of: "#", with: "")
         var value: UInt64 = 0
         guard Scanner(string: cleaned).scanHexInt64(&value) else {
-            self = Color(red: 0.11, green: 0.11, blue: 0.118)
+            self = Color(red: 0.08, green: 0.08, blue: 0.075)
             return
         }
         if cleaned.count == 6 {
@@ -596,7 +589,7 @@ extension Color {
             let b = Double(value & 0x000000FF) / 255.0
             self = Color(red: r, green: g, blue: b, opacity: a)
         } else {
-            self = Color(red: 0.11, green: 0.11, blue: 0.118)
+            self = Color(red: 0.08, green: 0.08, blue: 0.075)
         }
     }
 }

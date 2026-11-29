@@ -456,7 +456,7 @@ private enum StudioEngineOps {
             try StudioEngineOps.sendCanvas(
                 document: docSnapshot,
                 targetAddr: addr,
-                peerName: "\(nameSnapshot) (Loopback)",
+                peerName: "\(nameSnapshot) (Local Preview)",
                 localDeviceName: nameSnapshot,
                 usePairedTrust: true,
                 fallbackTrustJSON: "{\"peers\":{}}",
@@ -803,9 +803,9 @@ final class StudioModel {
         document = CanvasDocument(
             v: 1,
             id: "studio-\(shortID)",
-            title: "Carry-On Studio",
+            title: "Untitled Canvas",
             note: "",
-            bg: "#FFFFFF",
+            bg: "#FFFDF9",
             tool: document.tool,
             strokes: [],
             revision: 1,
@@ -960,7 +960,7 @@ final class StudioModel {
         isTransferring = true
         lastError = nil
         let previousAuthority = authority
-        authority = .transferring(to: "Local Loopback")
+        authority = .transferring(to: "Local Preview")
 
         do {
             let payload = try await StudioEngineOps.runLocalLoopback(

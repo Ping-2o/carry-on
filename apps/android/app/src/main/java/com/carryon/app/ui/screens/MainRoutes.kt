@@ -1,6 +1,7 @@
 /*
  * MainRoutes.kt — thin stateful wrappers: collect live engine/topology state
- * from AppGraph, map it to UI models, and hand it to the stateless content.
+ * from AppGraph, map it to warm presentation models, and hand it to the
+ * stateless consumer composables in MainContent.kt.
  */
 package com.carryon.app.ui.screens
 
@@ -23,7 +24,6 @@ import com.carryon.app.ui.model.DeviceKind
 import com.carryon.app.ui.model.DeviceStatus
 import com.carryon.app.ui.model.DeviceUi
 import com.carryon.app.ui.model.DevicesUiState
-import com.carryon.app.ui.model.HomeUiState
 import com.carryon.app.ui.model.ReceivePhase
 import com.carryon.app.ui.model.ReceiveUiState
 import dev.carryon.kit.TrustRecord
@@ -33,7 +33,7 @@ fun DiscoveredPeer.toUi(): DeviceUi = DeviceUi(
     id = instanceId,
     name = serviceName,
     kind = DeviceKind.fromDeviceClass(deviceClass),
-    detail = if (pairingRequired) "Pairing required · $host" else "Available · $host",
+    detail = if (pairingRequired) "On your Wi-Fi · Pair to connect" else "On your Wi-Fi · Ready",
     status = DeviceStatus.Nearby,
     address = "$host:$port",
 )
@@ -42,7 +42,7 @@ fun TrustRecord.toUi(): DeviceUi = DeviceUi(
     id = pinHex,
     name = deviceName,
     kind = DeviceKind.guess(deviceName),
-    detail = if (revoked) "Revoked · pin $shortPin" else "Pin $shortPin · gen $trustGeneration",
+    detail = if (revoked) "Removed · won't reconnect" else "Paired · Ready for one-tap handoff",
     status = if (revoked) DeviceStatus.Revoked else DeviceStatus.Paired,
 )
 
@@ -54,12 +54,16 @@ fun SessionRow.toUi(): ActivityUi {
         "source" in r || "send" in r -> ActivityRole.Sent
         else -> ActivityRole.Prepared
     }
-    val cut = cutNumber?.let { "cut $it" }
-    val epoch = authorityEpoch?.let { "epoch $it" }
+    val directionLabel = when (activityRole) {
+        ActivityRole.Received -> "Received on this phone"
+        ActivityRole.Sent -> "Passed to paired device"
+        ActivityRole.Prepared -> "Saved for handoff"
+        ActivityRole.Demo -> "Local check"
+    }
     return ActivityUi(
         id = sessionId,
-        title = title.ifBlank { sessionId.take(12) },
-        subtitle = listOfNotNull(role, cut, epoch).joinToString(" · "),
+        title = title.ifBlank { "Untitled handoff" },
+        subtitle = directionLabel,
         state = state,
         role = activityRole,
         whenLabel = "",
@@ -89,49 +93,20 @@ fun ReceiveState.toUi(deviceName: String, advertising: Boolean, advertisedName: 
         bytesReceived = bytesRecv,
         elapsedMs = runElapsedMs,
         verified = result?.verifyOk,
-        error = error ?: if (result?.refused == true) "The integrity check refused the bytes. Nothing was opened." else null,
+        error = error ?: if (result?.refused == true) "The file didn't pass verification, so nothing was opened." else null,
         console = console,
     )
 }
 
 @Composable
-fun HomeRoute(onNavigate: (String) -> Unit) {
-    val topology = AppGraph.topology
-    LaunchedEffect(Unit) { topology.ensureLoaded() }
-    val identity by topology.identity.collectAsState()
-    val trust by topology.trust.collectAsState()
-    val sessions by topology.sessions.collectAsState()
-    val discovery by AppGraph.discovery.state.collectAsState()
-    val receive by AppGraph.receiveRunner.state.collectAsState()
-    val recent = sessions.asReversed().map { it.toUi() }
-    HomeContent(
-        state = HomeUiState(
-            deviceName = identity?.deviceName ?: Build.MODEL,
-            shortPin = identity?.shortPin ?: "…",
-            receiving = receive.armed,
-            nearby = discovery.peers.map { it.toUi() },
-            trustedCount = trust.count { !it.revoked },
-            recent = recent.take(3),
-            transfersToday = sessions.size,
-        ),
-        onReceive = { onNavigate("receive") },
-        onDevices = { onNavigate("devices") },
-        onActivity = { onNavigate("activity") },
-        onDemo = { onNavigate("demo") },
-        onStudio = { onNavigate("studio") },
-    )
-}
-
-@Composable
-fun ReceiveRoute(onNavigate: (String) -> Unit) {
+fun ReceiveRoute(onPair: () -> Unit) {
     val runner = AppGraph.receiveRunner
     val state by runner.state.collectAsState()
     val discovery by AppGraph.discovery.state.collectAsState()
     val identity by AppGraph.topology.identity.collectAsState()
     val clipboard = LocalClipboardManager.current
 
-    // Same lifecycle as the engine console screen: arm once, advertise the
-    // armed port over NSD, stop advertising when the screen leaves (battery).
+    // Arm once, advertise the armed port over NSD, stop advertising when leaving (battery).
     LaunchedEffect(Unit) { runner.arm() }
     LaunchedEffect(state.displayAddr) {
         val port = state.displayAddr.substringAfterLast(':').toIntOrNull()
@@ -148,12 +123,12 @@ fun ReceiveRoute(onNavigate: (String) -> Unit) {
         onAccept = { runner.accept(null, 0L) },
         onRearm = { runner.arm() },
         onCopyPin = { clipboard.setText(AnnotatedString(state.pinHex)) },
-        onOpenConsole = { onNavigate("receive/console") },
+        onPair = onPair,
     )
 }
 
 @Composable
-fun DevicesRoute(onNavigate: (String) -> Unit) {
+fun DevicesRoute(onPair: () -> Unit) {
     val topology = AppGraph.topology
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { topology.ensureLoaded() }
@@ -171,7 +146,7 @@ fun DevicesRoute(onNavigate: (String) -> Unit) {
                 id = "self",
                 name = name,
                 kind = DeviceKind.Phone,
-                detail = "Pin ${identity?.shortPin ?: "…"} · Android ${Build.VERSION.RELEASE}",
+                detail = "Android ${Build.VERSION.RELEASE} · Ready on Wi-Fi",
                 status = DeviceStatus.ThisDevice,
                 address = identity?.listenerAddr,
             ),
@@ -180,15 +155,18 @@ fun DevicesRoute(onNavigate: (String) -> Unit) {
             trusted = trust.map { it.toUi() },
             firstPeerLatencyMs = discovery.firstPeerLatencyMs,
         ),
-        onPair = { onNavigate("pairing") },
+        onPair = onPair,
         onRevoke = { pin -> scope.launch { topology.revoke(pin) } },
     )
 }
 
 @Composable
-fun ActivityRoute() {
+fun HistoryRoute(onOpenStudio: () -> Unit) {
     val topology = AppGraph.topology
     LaunchedEffect(Unit) { topology.ensureLoaded() }
     val sessions by topology.sessions.collectAsState()
-    ActivityContent(sessions.asReversed().map { it.toUi() })
+    HistoryContent(
+        items = sessions.asReversed().map { it.toUi() },
+        onOpenStudio = onOpenStudio,
+    )
 }

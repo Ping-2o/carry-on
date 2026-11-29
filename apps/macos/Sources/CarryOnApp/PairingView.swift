@@ -1,14 +1,12 @@
 /*
- * PairingView.swift — the stage-5 PIN/QR pairing screen (spec §18.4):
- * destination arm (QR + six-digit code), source join (payload paste / typed
- * code — the honest fallback: NO camera scanner in this pilot), the mutual
- * verification-string confirm, and the §18.4.9 revoke UX.
+ * PairingView.swift — sleek modal pairing sheet presented from Devices.
  *
- * Labels (§2 law): the run's evidence class derives from the dialled address
- * (loopback = LOCAL; LAN = PHYSICAL) — never a static claim. No platform is
- * "supported" (§30 unrun).
+ * Drives the real PairingFlow engine (QR code + 6-digit code + mutual
+ * verification string confirmation + Keychain trust storage) in calm,
+ * human consumer language.
  */
 
+import AppKit
 import CarryOnKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -16,193 +14,311 @@ import SwiftUI
 
 struct PairingView: View {
     @Environment(AppState.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case showQR = "Show QR Code"
+        case enterCode = "Enter Code"
+        var id: String { rawValue }
+    }
+
+    @State private var mode: Mode = .showQR
+    @State private var copiedPayload = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                header
-                roleRow
-                destinationRow
-                sourceRow
-                confirmRow
-                resultRow
-                devicesRow
-                consoleRow
+        VStack(spacing: 0) {
+            // Sheet header
+            HStack(spacing: DS.Space.m) {
+                GlyphTile(systemImage: "qrcode", size: 36)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pair a Device")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(DS.inkPrimary)
+                    Text("Connect your phone or another Mac over your Wi-Fi.")
+                        .font(.callout)
+                        .foregroundStyle(DS.inkSecondary)
+                }
+                Spacer()
+                Button("Done") {
+                    app.pairing.reset()
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .secondaryActionStyle()
+                .controlSize(.small)
             }
-            .padding(20)
-            .frame(maxWidth: 900, alignment: .leading)
+            .padding(DS.Space.l)
+            .background(DS.surround)
+
+            Rectangle()
+                .fill(DS.hairline)
+                .frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.l) {
+                    Picker("Pairing mode", selection: $mode) {
+                        ForEach(Mode.allCases) { m in
+                            Text(m.rawValue).tag(m)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .disabled(app.pairing.isWaitingForPeer || app.pairing.awaiting != nil)
+                    .onChange(of: mode) { _, newMode in
+                        app.pairing.reset()
+                        if newMode == .showQR {
+                            app.pairing.armDestination(topology: app.topology)
+                        } else {
+                            app.pairing.role = .source
+                        }
+                    }
+
+                    if case .awaitingConfirm(let name, _, let verificationString)? = app.pairing.awaiting {
+                        confirmCard(peerName: name, verificationString: verificationString)
+                    } else if mode == .showQR {
+                        showQRContent
+                    } else {
+                        enterCodeContent
+                    }
+
+                    if let message = app.pairing.result {
+                        Callout(
+                            title: app.pairing.resultIsSuccess ? "Device Paired" : "Pairing Update",
+                            message: message,
+                            tone: app.pairing.resultIsSuccess ? .success : .warning,
+                            systemImage: app.pairing.resultIsSuccess ? "checkmark.seal.fill" : "exclamationmark.triangle.fill"
+                        )
+                    }
+                }
+                .padding(DS.Space.xl)
+            }
+            .background(DS.surround)
         }
-        .navigationTitle("Pairing")
+        .frame(width: 540, height: 520)
+        .onAppear {
+            if mode == .showQR && app.pairing.armed == nil && app.topology.localIdentity != nil {
+                app.pairing.armDestination(topology: app.topology)
+            }
+        }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("Device Pairing — PIN/QR (§18.4)").font(.title3.weight(.semibold))
-            Text("The destination shows a QR + six-digit code; the source enters/pastes pairing data.\nBoth screens must show the SAME verification string — confirm on BOTH devices (§18.4.4-5).\nDISCLOSURE: pilot UI — camera scan NOT implemented (paste/type is the honest fallback); no platform is supported (§30 unrun).")
-                .font(Theme.monoSmall)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var roleRow: some View {
-        HStack(spacing: 12) {
-            Button("Show my QR (destination)") { app.pairing.reset(); app.pairing.armDestination(topology: app.topology) }
-                .disabled(app.pairing.role != .idle || app.topology.localIdentity == nil)
-            Button("Join a device (source)") { app.pairing.reset(); app.pairing.role = .source }
-                .disabled(app.pairing.role != .idle && app.pairing.role != .source)
-            Spacer()
-        }
-    }
+    // MARK: - Show QR Code (Destination)
 
     @ViewBuilder
-    private var destinationRow: some View {
+    private var showQRContent: some View {
         if let armed = app.pairing.armed {
-            GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(spacing: 20) {
+            Card(padding: DS.Space.l, cornerRadius: DS.Radius.hero) {
+                HStack(alignment: .center, spacing: DS.Space.xl) {
+                    // Crisp white QR frame so phone cameras scan reliably in Dark Mode too
+                    ZStack {
+                        RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                            .fill(Color.white)
+                            .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
                         if let qr = qrImage(armed.payloadURI) {
                             Image(nsImage: qr)
                                 .interpolation(.none)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(width: 240, height: 240)
+                                .padding(12)
                         } else {
-                            Text("QR render failed — use the payload text")
-                                .font(Theme.monoSmall)
-                                .foregroundStyle(Theme.failed)
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 48))
+                                .foregroundStyle(DS.inkSecondary)
                         }
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("DESTINATION — SCAN OR READ").font(Theme.monoSmall).foregroundStyle(.secondary)
-                            Text("addr:  \(armed.displayAddr)").font(Theme.mono)
-                            Text("pin:   \(String(armed.pinHex.prefix(16)))…").font(Theme.mono)
-                            Text("code:  \(armed.code)").font(Theme.mono)
-                            Text("scan the QR (a phone camera reads it) or copy the payload text:")
-                                .font(Theme.monoSmall).foregroundStyle(.secondary)
-                            Text(armed.payloadURI)
-                                .font(Theme.monoSmall)
+                    }
+                    .frame(width: 196, height: 196)
+
+                    VStack(alignment: .leading, spacing: DS.Space.m) {
+                        VStack(alignment: .leading, spacing: DS.Space.xs) {
+                            Text("6-digit pairing code")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.inkSecondary)
+                            Text(formattedCode(armed.code))
+                                .font(.system(size: 30, weight: .bold, design: .monospaced))
+                                .foregroundStyle(DS.inkPrimary)
                                 .textSelection(.enabled)
-                            Button("Copy payload") {
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Address")
+                                .font(.caption)
+                                .foregroundStyle(DS.inkSecondary)
+                            Text(armed.displayAddr)
+                                .font(.callout.monospaced())
+                                .foregroundStyle(DS.inkPrimary)
+                                .textSelection(.enabled)
+                        }
+
+                        HStack(spacing: DS.Space.s) {
+                            if app.pairing.isWaitingForPeer {
+                                HStack(spacing: 8) {
+                                    ProgressView().controlSize(.small)
+                                    Text("Waiting for device…")
+                                        .font(.callout.weight(.medium))
+                                        .foregroundStyle(DS.brand)
+                                }
+                            } else {
+                                Button("Wait for Device") {
+                                    app.pairing.awaitPairing(topology: app.topology)
+                                }
+                                .primaryActionStyle()
+                            }
+
+                            Button(copiedPayload ? "Copied" : "Copy Link") {
                                 NSPasteboard.general.clearContents()
                                 NSPasteboard.general.setString(armed.payloadURI, forType: .string)
+                                copiedPayload = true
+                                Task {
+                                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                                    copiedPayload = false
+                                }
                             }
-                            if app.pairing.awaiting == nil {
-                                Button("Accept pairing") { app.pairing.awaitPairing(topology: app.topology) }
-                            } else {
-                                Text("negotiating…").font(Theme.monoSmall).foregroundStyle(Theme.pending)
-                            }
-                        }
-                    }
-                }
-                .padding(6)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var sourceRow: some View {
-        if app.pairing.role == .source {
-            GroupBox {
-                @Bindable var model = app.pairing
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("SOURCE — ENTER PAIRING DATA").font(Theme.monoSmall).foregroundStyle(.secondary)
-                    HStack(spacing: 12) {
-                        Text("Addr").font(Theme.monoSmall).frame(width: 110, alignment: .leading)
-                        TextField("192.168.3.14:54321", text: $model.srcAddr)
-                            .textFieldStyle(.roundedBorder).font(Theme.mono).frame(width: 220)
-                    }
-                    HStack(spacing: 12) {
-                        Text("Code").font(Theme.monoSmall).frame(width: 110, alignment: .leading)
-                        TextField("six digits", text: $model.srcCode)
-                            .textFieldStyle(.roundedBorder).font(Theme.mono).frame(width: 120)
-                        Text("payload text (QR path, optional):")
-                            .font(Theme.monoSmall).foregroundStyle(.secondary)
-                    }
-                    TextField("carryon://pair?v=1&…", text: $model.srcPayload, axis: .vertical)
-                        .textFieldStyle(.roundedBorder).font(Theme.mono)
-                        .lineLimit(2...4)
-                    Text("With the payload: the destination is pinned BEFORE connecting (a MITM fails the handshake).\nWithout: provisional connect — compare BOTH verification strings.")
-                        .font(Theme.monoSmall).foregroundStyle(.secondary)
-                    Button("Connect & pair") { app.pairing.joinDestination(topology: app.topology) }
-                        .disabled(model.srcAddr.isEmpty || model.srcCode.count != 6 || app.pairing.awaiting != nil)
-                }
-                .padding(6)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var confirmRow: some View {
-        if case .awaitingConfirm(let name, let pin, let vs)? = app.pairing.awaiting {
-            GroupBox {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("VERIFY — both devices must show the SAME string")
-                        .font(Theme.monoSmall).foregroundStyle(.secondary)
-                    Text("peer:   \(name)").font(Theme.mono)
-                    Text("pin:    \(String(pin.prefix(16)))…").font(Theme.mono)
-                    Text("STRING: \(vs)").font(Theme.mono)
-                    HStack {
-                        Button("Confirm") { app.pairing.confirmTap(true) }
-                            .keyboardShortcut(.return, modifiers: [.command])
-                        Button("Decline") { app.pairing.confirmTap(false) }
-                    }
-                }
-                .padding(6)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var resultRow: some View {
-        if let r = app.pairing.result {
-            Text(r).font(Theme.monoSmall).foregroundStyle(Theme.ok).textSelection(.enabled)
-        }
-    }
-
-    private var devicesRow: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Paired devices (§18.4) — revoke blocks reconnect (§18.4.9)")
-                    .font(Theme.monoSmall).foregroundStyle(.secondary)
-                if app.topology.records.isEmpty {
-                    Text("none yet").font(Theme.monoSmall).foregroundStyle(Theme.pending)
-                }
-                ForEach(app.topology.records) { r in
-                    HStack {
-                        Text("\(r.device_name)  \(String(r.pin_hex.prefix(12)))…  gen \(r.trust_generation)\(r.revoked ? "  [REVOKED]" : "")")
-                            .font(Theme.monoSmall)
-                            .foregroundStyle(r.revoked ? Theme.failed : .primary)
-                            .textSelection(.enabled)
-                        Spacer()
-                        if !r.revoked {
-                            Button("Revoke") { app.topology.revoke(r) }
+                            .secondaryActionStyle()
                         }
                     }
                 }
             }
-            .padding(6)
-        }
-    }
 
-    private var consoleRow: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("console").font(Theme.monoSmall).foregroundStyle(.secondary)
-                ForEach(Array(app.pairing.events.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(Theme.monoSmall).foregroundStyle(.secondary)
+            Text("Scan this QR code from Carry-On on your phone, then click Wait for Device to confirm the matching security code.")
+                .font(.caption)
+                .foregroundStyle(DS.inkSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            Card {
+                EmptyStateView(
+                    "Ready to pair this Mac",
+                    message: "Generate a one-time QR code and 6-digit pairing code to trust a new device.",
+                    systemImage: "qrcode"
+                ) {
+                    Button("Show QR Code") {
+                        app.pairing.reset()
+                        app.pairing.armDestination(topology: app.topology)
+                    }
+                    .primaryActionStyle()
+                    .disabled(app.topology.localIdentity == nil)
                 }
             }
-            .padding(6)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// QR image via the system's CIQRCodeGenerator (no third-party deps).
+    // MARK: - Enter Code (Source)
+
+    private var enterCodeContent: some View {
+        @Bindable var model = app.pairing
+        return Card {
+            VStack(alignment: .leading, spacing: DS.Space.m) {
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("Device address")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.inkSecondary)
+                    TextField("192.168.1.24:54321", text: $model.srcAddr)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.body.monospaced())
+                }
+
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("6-digit code shown on the other device")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.inkSecondary)
+                    TextField("123456", text: $model.srcCode)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.title3.monospaced())
+                        .frame(width: 160)
+                }
+
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("Setup link (optional)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(DS.inkSecondary)
+                    TextField("carryon://pair?…", text: $model.srcPayload, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.callout.monospaced())
+                        .lineLimit(2...3)
+                }
+
+                HStack {
+                    Spacer()
+                    if app.pairing.isWaitingForPeer {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("Connecting…")
+                                .font(.callout)
+                                .foregroundStyle(DS.inkSecondary)
+                        }
+                    } else {
+                        Button("Connect & Pair") {
+                            app.pairing.joinDestination(topology: app.topology)
+                        }
+                        .primaryActionStyle()
+                        .disabled(
+                            model.srcAddr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            || model.srcCode.trimmingCharacters(in: .whitespacesAndNewlines).count != 6
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Mutual Verification Confirmation
+
+    private func confirmCard(peerName: String, verificationString: String) -> some View {
+        Card(padding: DS.Space.xl, cornerRadius: DS.Radius.hero) {
+            VStack(alignment: .center, spacing: DS.Space.l) {
+                Image(systemName: "checkmark.shield.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(DS.emerald)
+
+                VStack(spacing: DS.Space.xs) {
+                    Text("Confirm Security Code")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(DS.inkPrimary)
+                    Text("Check that \(peerName) displays this exact code:")
+                        .font(.callout)
+                        .foregroundStyle(DS.inkSecondary)
+                }
+
+                Text(verificationString)
+                    .font(.system(size: 24, weight: .bold, design: .monospaced))
+                    .foregroundStyle(DS.inkPrimary)
+                    .padding(.horizontal, DS.Space.l)
+                    .padding(.vertical, DS.Space.m)
+                    .background(DS.secondarySurface, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+                    .textSelection(.enabled)
+
+                HStack(spacing: DS.Space.m) {
+                    Button("Cancel") {
+                        app.pairing.confirmTap(false)
+                    }
+                    .secondaryActionStyle()
+                    .controlSize(.large)
+
+                    Button("Codes Match — Pair") {
+                        app.pairing.confirmTap(true)
+                    }
+                    .primaryActionStyle()
+                    .controlSize(.large)
+                    .keyboardShortcut(.return, modifiers: [.command])
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func formattedCode(_ raw: String) -> String {
+        let digits = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard digits.count == 6 else { return digits }
+        let idx = digits.index(digits.startIndex, offsetBy: 3)
+        return "\(digits[..<idx]) \(digits[idx...])"
+    }
+
     private func qrImage(_ payload: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(payload.utf8)
         filter.correctionLevel = "M"
         guard let output = filter.outputImage else { return nil }
-        // Scale up (the generator is ~1px per module) with nearest-neighbor.
         let scaled = output.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
         let rep = NSCIImageRep(ciImage: scaled)
         let image = NSImage(size: rep.size)

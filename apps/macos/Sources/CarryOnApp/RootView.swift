@@ -1,12 +1,9 @@
 /*
- * RootView.swift — the app shell: a source-list sidebar grouped by intent
- * (Carry · Apps · Developer), a detail pane, and the first-run onboarding.
+ * RootView.swift — consumer macOS shell for Carry-On ("The Relay Studio").
  *
- * HIG: sidebar for top-level navigation, grouped sections, collapsible
- * developer tools, standard toolbar placement. On macOS 26 the sidebar and
- * toolbar float on Liquid Glass automatically (system components).
- *
- * Claim-label law (§2): the demo label stays visible in the sidebar footer.
+ * Four crisp top-level destinations: Studio (default), Files, Devices, History.
+ * Floating system sidebar on macOS 26 Liquid Glass with a calm device identity
+ * footer — zero developer or debug chrome.
  */
 
 import SwiftUI
@@ -19,11 +16,11 @@ struct RootView: View {
     var body: some View {
         NavigationSplitView {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 210, ideal: 232, max: 300)
+                .navigationSplitViewColumnWidth(min: 204, ideal: 224, max: 272)
         } detail: {
             DetailView(pane: app.pane)
         }
-        .frame(minWidth: 1000, minHeight: 660)
+        .frame(minWidth: 980, minHeight: 660)
         .onAppear {
             showOnboarding = !onboardingDone && !UIFixtures.isActive
         }
@@ -38,36 +35,31 @@ private struct DetailView: View {
 
     var body: some View {
         switch pane {
-        case .home: HomeView()
         case .studio: StudioView()
-        case .send: SendView()
+        case .files: SendView()
         case .devices: DevicesView()
-        case .activity: ActivityView()
-        case .photocraft: PhotoCraftView()
-        case .demo: DemoView()
-        case .carry: CarryFileView()
-        case .pairing: PairingView()
-        case .topology: TopologyView()
-        case .sessions: SessionsView()
-        case .evidence: EvidenceView()
+        case .history: ActivityView()
         }
     }
 }
 
 private struct SidebarView: View {
     @Environment(AppState.self) private var app
-    @AppStorage("carryon.sidebar.developerExpanded") private var developerExpanded = true
 
     var body: some View {
-        List(selection: Binding(get: { app.pane }, set: { app.pane = $0 ?? .home })) {
-            Section(AppState.Pane.Group.carry.rawValue) {
-                rows(for: .carry)
-            }
-            Section(AppState.Pane.Group.apps.rawValue) {
-                rows(for: .apps)
-            }
-            Section(AppState.Pane.Group.developer.rawValue, isExpanded: $developerExpanded) {
-                rows(for: .developer)
+        List(selection: Binding(get: { app.pane }, set: { app.pane = $0 ?? .studio })) {
+            ForEach(AppState.Pane.allCases) { pane in
+                let isSelected = app.pane == pane
+                NavigationLink(value: pane) {
+                    Label {
+                        Text(pane.title)
+                            .font(.body.weight(isSelected ? .semibold : .regular))
+                    } icon: {
+                        Image(systemName: isSelected ? pane.activeSymbol : pane.symbol)
+                            .font(.body.weight(.medium))
+                    }
+                }
+                .badge(badge(for: pane))
             }
         }
         .listStyle(.sidebar)
@@ -76,50 +68,62 @@ private struct SidebarView: View {
         }
     }
 
-    @ViewBuilder
-    private func rows(for group: AppState.Pane.Group) -> some View {
-        ForEach(AppState.Pane.panes(in: group)) { pane in
-            NavigationLink(value: pane) {
-                Label {
-                    Text(pane.title)
-                } icon: {
-                    Image(systemName: pane.symbol)
-                }
-            }
-            .badge(badge(for: pane))
-        }
-    }
-
     private func badge(for pane: AppState.Pane) -> Int {
         switch pane {
-        case .devices: return app.nearbyDevices.count
-        default: return 0
+        case .devices:
+            return app.nearbyDevices.count
+        default:
+            return 0
         }
     }
 }
 
-/// Compact identity + honesty footer at the bottom of the sidebar.
+/// Calm local-device identity footer at the base of the sidebar.
 private struct SidebarFooter: View {
     @Environment(AppState.self) private var app
 
+    private var isReady: Bool {
+        UIFixtures.isActive || app.studio.isListening || app.discovery.advertising || app.topology.localIdentity != nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.s) {
-                GlyphTile(systemImage: "laptopcomputer", size: 28)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(app.localDeviceName)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    Text("Pin \(app.localPinShort)")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
+        HStack(spacing: DS.Space.m) {
+            Image(systemName: "laptopcomputer")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(DS.inkPrimary)
+                .frame(width: 32, height: 32)
+                .background(DS.secondarySurface, in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous)
+                        .strokeBorder(DS.hairline, lineWidth: 1)
+                )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(app.localDeviceName)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(DS.inkPrimary)
+                    .lineLimit(1)
+
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(isReady ? DS.emerald : DS.inkSecondary.opacity(0.4))
+                        .frame(width: 6, height: 6)
+                    Text(isReady ? "Ready nearby" : "Starting…")
+                        .font(.caption)
+                        .foregroundStyle(DS.inkSecondary)
                         .lineLimit(1)
                 }
             }
-            StatusPill(text: "Demo · OBSERVED (LOCAL)", systemImage: "flask", tone: .warning)
-                .help("binding IMPLEMENTED · demo OBSERVED (LOCAL) · platform supported: NO (§30 unrun)")
+
+            Spacer(minLength: 0)
         }
-        .padding(DS.Space.m)
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(DS.hairline)
+                .frame(height: 1)
+        }
     }
 }

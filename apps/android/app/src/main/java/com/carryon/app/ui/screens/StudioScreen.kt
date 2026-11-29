@@ -1,15 +1,17 @@
 /*
- * StudioScreen.kt — Carry-On Studio (Live Canvas), crafted with Apple Human
- * Interface Guidelines / Cupertino aesthetics (layered frosted surfaces,
- * crisp hairline borders, Freeform/PencilKit-inspired floating tool dock,
- * spring physics, tactile haptics, and clear spatial hierarchy).
+ * StudioScreen.kt — "The Relay Studio" Live Canvas for Android.
  *
- * Architecture mirrors MainContent.kt / MainRoutes.kt:
- *  - [StudioContent] is 100% STATELESS and JNI-free so previews and Roborazzi
- *    screenshot tests render cleanly without loading native libraries.
- *  - [StudioRoute] binds live state from `AppGraph.studioRunner` (backed by
- *    the real Carry-On engine: `org.carryon.editor`, LAN TLS 1.3, CORE-004
- *    SHA-256 verification, and L4 single-writer authority transfer).
+ * Crafted in Apple HIG / Cupertino aesthetics matching macOS token-for-token:
+ *  - Warm Alabaster (#F5F3EE) / Deep Charcoal (#0B0B0C) surround
+ *  - Archival warm white (#FFFDF9) 4:3 paper artboard with #E6E2D8 dot grid (24.dp)
+ *  - Floating frosted Cupertino tool dock (24.dp) + International Relay Vermilion
+ *    (#FF4F17 / #FF6433) capsule CTA
+ *  - Semantic status pills only: "Editing here" (Emerald) vs "On <Peer>" (Amber + Lock)
+ *  - Clean "Transfer Details" bottom sheet instead of raw debug logs
+ *
+ * Architecture:
+ *  - [StudioContent] is 100% STATELESS and JNI-free (safe for previews & Roborazzi).
+ *  - [StudioRoute] binds live state from `AppGraph.studioRunner`.
  */
 package com.carryon.app.ui.screens
 
@@ -41,7 +43,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +53,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Brush
@@ -62,23 +64,25 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Science
-import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +97,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -101,7 +106,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -116,73 +120,38 @@ import com.carryon.app.studio.CanvasStroke
 import com.carryon.app.studio.StudioAuthority
 import com.carryon.app.studio.StudioPalette
 import com.carryon.app.studio.StudioPeerOption
+import com.carryon.app.studio.StudioSwatch
 import com.carryon.app.studio.StudioTool
 import com.carryon.app.studio.StudioToolKind
 import com.carryon.app.studio.StudioTransferPhase
+import com.carryon.app.studio.StudioTransferReceipt
 import com.carryon.app.studio.StudioUiState
 import com.carryon.app.ui.AppGraph
+import com.carryon.app.ui.design.KeyValueRow
+import com.carryon.app.ui.design.RelayHairlineDivider
+import com.carryon.app.ui.design.RelayInsetGroup
+import com.carryon.app.ui.design.Space
+import com.carryon.app.ui.design.StatusChip
+import com.carryon.app.ui.model.Tone
 import com.carryon.app.ui.model.formatBytes
+import com.carryon.app.ui.model.formatMs
 import com.carryon.app.ui.theme.ConsoleTextStyle
+import com.carryon.app.ui.theme.LocalRelayColors
+import com.carryon.app.ui.theme.RelayColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/* ---- Apple HIG / Cupertino color tokens ---------------------------------- */
-
-private data class CupertinoPalette(
-    val groupedBg: Color,
-    val surfaceElevated: Color,
-    val frostedDock: Color,
-    val segmentedTrack: Color,
-    val segmentedThumb: Color,
-    val hairline: Color,
-    val labelPrimary: Color,
-    val labelSecondary: Color,
-    val systemBlue: Color,
-    val systemGreen: Color,
-    val systemOrange: Color,
-    val systemRed: Color,
-    val pillNeutralBg: Color,
+/** Curated archival studio inks (all standard #RRGGBB hex carried seamlessly over the wire). */
+private val RelayInkSwatches: List<StudioSwatch> = listOf(
+    StudioSwatch("#141413", "Charcoal"),
+    StudioSwatch("#FF4F17", "Vermilion"),
+    StudioSwatch("#007AFF", "Cobalt"),
+    StudioSwatch("#28CD41", "Emerald"),
+    StudioSwatch("#FF9500", "Amber"),
+    StudioSwatch("#5856D6", "Indigo"),
 )
-
-private val CupertinoLight = CupertinoPalette(
-    groupedBg = Color(0xFFF2F2F7),
-    surfaceElevated = Color(0xFFFFFFFF),
-    frostedDock = Color(0xF2FFFFFF),
-    segmentedTrack = Color(0xFFE5E5EA),
-    segmentedThumb = Color(0xFFFFFFFF),
-    hairline = Color(0x1F000000),
-    labelPrimary = Color(0xFF1C1C1E),
-    labelSecondary = Color(0xFF636366),
-    systemBlue = Color(0xFF007AFF),
-    systemGreen = Color(0xFF34C759),
-    systemOrange = Color(0xFFFF9500),
-    systemRed = Color(0xFFFF3B30),
-    pillNeutralBg = Color(0x14767680),
-)
-
-private val CupertinoDark = CupertinoPalette(
-    groupedBg = Color(0xFF000000),
-    surfaceElevated = Color(0xFF1C1C1E),
-    frostedDock = Color(0xEB1C1C1E),
-    segmentedTrack = Color(0xFF2C2C2E),
-    segmentedThumb = Color(0xFF3A3A3C),
-    hairline = Color(0x2EFFFFFF),
-    labelPrimary = Color(0xFFFFFFFF),
-    labelSecondary = Color(0xFFAEAEB2),
-    systemBlue = Color(0xFF0A84FF),
-    systemGreen = Color(0xFF30D158),
-    systemOrange = Color(0xFFFF9F0A),
-    systemRed = Color(0xFFFF453A),
-    pillNeutralBg = Color(0x2E767680),
-)
-
-@Composable
-private fun rememberCupertinoPalette(): CupertinoPalette {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return if (isDark) CupertinoDark else CupertinoLight
-}
 
 /* ---- Stateful route wrapper ---------------------------------------------- */
 
@@ -218,7 +187,6 @@ fun StudioRoute(onPair: () -> Unit) {
                 )
             }
         },
-        onRunLocalLoopback = runner::runLocalLoopbackHandoff,
         onNewCanvas = runner::newCanvas,
         onPair = onPair,
         onDismissToast = runner::dismissToast,
@@ -226,8 +194,9 @@ fun StudioRoute(onPair: () -> Unit) {
     )
 }
 
-/* ---- Stateless Cupertino Studio UI (zero JNI) ---------------------------- */
+/* ---- Stateless Cupertino Relay Studio UI (zero JNI) ---------------------- */
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StudioContent(
     state: StudioUiState,
@@ -242,17 +211,16 @@ fun StudioContent(
     onSelectPeer: (String?) -> Unit = {},
     onUpdateManualPeer: (addr: String, pin: String) -> Unit = { _, _ -> },
     onContinueOnPeer: () -> Unit = {},
-    onRunLocalLoopback: () -> Unit = {},
     onNewCanvas: () -> Unit = {},
     onPair: () -> Unit = {},
     onDismissToast: () -> Unit = {},
     onDismissError: () -> Unit = {},
 ) {
-    val palette = rememberCupertinoPalette()
+    val relay = LocalRelayColors.current
     val haptics = LocalHapticFeedback.current
     val uiScope = rememberCoroutineScope()
 
-    // Spring horizontal shake when user attempts to draw while Read-Only.
+    // Spring horizontal shake + haptic buzz when user attempts to draw while Read-Only.
     val shakeOffsetX = remember { Animatable(0f) }
     val triggerReadOnlyShake: () -> Unit = {
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -279,21 +247,21 @@ fun StudioContent(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showNoteDialog by remember { mutableStateOf(false) }
     var showPeerDialog by remember { mutableStateOf(false) }
-    var showDetailsDialog by remember { mutableStateOf(false) }
+    var showTransferSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.groupedBg)
+            .background(relay.surround)
             .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 1. Compact Cupertino top bar
+        // 1. Compact Cupertino Studio Header
         StudioTopBar(
             state = state,
-            palette = palette,
+            relay = relay,
             showOverflowMenu = showOverflowMenu,
             onToggleOverflow = { showOverflowMenu = it },
             onRenameClick = {
@@ -304,45 +272,41 @@ fun StudioContent(
                 showOverflowMenu = false
                 showPeerDialog = true
             },
-            onLocalLoopback = {
-                showOverflowMenu = false
-                onRunLocalLoopback()
-            },
             onNewCanvas = {
                 showOverflowMenu = false
                 onNewCanvas()
             },
-            onTechnicalDetails = {
+            onTransferDetails = {
                 showOverflowMenu = false
-                showDetailsDialog = true
+                showTransferSheet = true
             },
         )
 
-        // 2. Inline pairing prompt when zero peers are paired
+        // 2. Inline pairing banner when zero peers are paired
         AnimatedVisibility(
             visible = state.needsPairingPrompt,
             enter = fadeIn() + slideInVertically { -it / 2 },
             exit = fadeOut(),
         ) {
-            CupertinoPairingBanner(palette = palette, onPair = onPair)
+            StudioPairingBanner(relay = relay, onPair = onPair)
         }
 
-        // 3. Inline error banner (if any)
+        // 3. Inline error banner (calm human framing)
         AnimatedVisibility(
             visible = state.error != null,
             enter = fadeIn() + slideInVertically { -it / 2 },
             exit = fadeOut(),
         ) {
             state.error?.let { err ->
-                CupertinoErrorBanner(
+                StudioErrorBanner(
                     message = err,
-                    palette = palette,
+                    relay = relay,
                     onDismiss = onDismissError,
                 )
             }
         }
 
-        // 4. Spatial canvas stage (takes the visual center of gravity)
+        // 4. Archival 4:3 Paper Artboard (visual center of gravity)
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -360,19 +324,22 @@ fun StudioContent(
                     bgHex = state.document.bg,
                     authority = state.authority,
                     showToast = state.showToast,
-                    toastText = state.lastReceipt?.toastLabel(),
+                    toastText = state.lastReceipt?.humanToast(),
                     shakeOffsetPx = shakeOffsetX.value,
-                    palette = palette,
+                    relay = relay,
                     onStrokeCommitted = onAddStroke,
                     onReadOnlyTouch = triggerReadOnlyShake,
-                    onDismissToast = onDismissToast,
+                    onToastClick = {
+                        onDismissToast()
+                        showTransferSheet = true
+                    },
                 )
 
-                // Inline crisp sticky-note pill (carries to Mac!)
-                CupertinoStickyNotePill(
+                // Crisp inset sticky-note pill (carries with canvas to Mac)
+                StudioStickyNotePill(
                     note = state.document.note,
                     isReadOnly = state.isReadOnly,
-                    palette = palette,
+                    relay = relay,
                     onClick = {
                         if (state.isReadOnly) triggerReadOnlyShake() else showNoteDialog = true
                     },
@@ -380,10 +347,10 @@ fun StudioContent(
             }
         }
 
-        // 5. Floating Cupertino frosted bottom dock
+        // 5. Floating frosted Cupertino tool dock + Vermilion Continue pill
         StudioBottomDock(
             state = state,
-            palette = palette,
+            relay = relay,
             onSelectColor = { hex ->
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onSelectColor(hex)
@@ -419,7 +386,7 @@ fun StudioContent(
         )
     }
 
-    // ---- Dialogs ----
+    // ---- Dialogs & Transfer Details Bottom Sheet ----
 
     if (showRenameDialog) {
         RenameCanvasDialog(
@@ -444,9 +411,9 @@ fun StudioContent(
     }
 
     if (showPeerDialog) {
-        PeerAndManualDialog(
+        PeerPickerDialog(
             state = state,
-            palette = palette,
+            relay = relay,
             onSelectPeer = { id ->
                 onSelectPeer(id)
                 showPeerDialog = false
@@ -455,17 +422,36 @@ fun StudioContent(
                 onUpdateManualPeer(addr, pin)
                 showPeerDialog = false
             },
+            onPair = {
+                showPeerDialog = false
+                onPair()
+            },
             onDismiss = { showPeerDialog = false },
         )
     }
 
-    if (showDetailsDialog) {
-        TechnicalDetailsDialog(
-            state = state,
-            palette = palette,
-            onDismiss = { showDetailsDialog = false },
-        )
+    if (showTransferSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showTransferSheet = false },
+            sheetState = sheetState,
+            containerColor = relay.surround,
+            contentColor = relay.inkPrimary,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            TransferDetailsSheetContent(
+                state = state,
+                relay = relay,
+                onDismiss = { showTransferSheet = false },
+            )
+        }
     }
+}
+
+private fun StudioTransferReceipt.humanToast(): String = when (direction) {
+    "received" -> "Picked up from $peerName · ${formatMs(elapsedMs)}"
+    "local_loopback" -> "Verified locally · ${formatMs(elapsedMs)}"
+    else -> "Continuing on $peerName · ${formatMs(elapsedMs)}"
 }
 
 /* ---- Top Bar ------------------------------------------------------------- */
@@ -473,24 +459,23 @@ fun StudioContent(
 @Composable
 private fun StudioTopBar(
     state: StudioUiState,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     showOverflowMenu: Boolean,
     onToggleOverflow: (Boolean) -> Unit,
     onRenameClick: () -> Unit,
     onPeerClick: () -> Unit,
     onManualPeer: () -> Unit,
-    onLocalLoopback: () -> Unit,
     onNewCanvas: () -> Unit,
-    onTechnicalDetails: () -> Unit,
+    onTransferDetails: () -> Unit,
 ) {
     val auth = state.authority
     val isReadOnly = auth is StudioAuthority.ReadOnly
     val statusAccent by animateColorAsState(
-        targetValue = if (isReadOnly) palette.systemOrange else palette.systemGreen,
+        targetValue = if (isReadOnly) relay.amber else relay.emerald,
         label = "authorityAccent",
     )
     val statusBg by animateColorAsState(
-        targetValue = if (isReadOnly) palette.systemOrange.copy(alpha = 0.14f) else palette.systemGreen.copy(alpha = 0.14f),
+        targetValue = statusAccent.copy(alpha = if (relay.isDark) 0.18f else 0.13f),
         label = "authorityBg",
     )
 
@@ -500,7 +485,7 @@ private fun StudioTopBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Document title + subtle rev counter (tap to rename)
+            // Document title + quiet stroke count (tap to rename)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -510,18 +495,21 @@ private fun StudioTopBar(
             ) {
                 Text(
                     text = state.document.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.labelPrimary,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = relay.inkPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val strokeCount = state.document.strokes.size
-                val strokeWord = if (strokeCount == 1) "stroke" else "strokes"
+                val subtitle = when (strokeCount) {
+                    0 -> "Blank canvas"
+                    1 -> "1 stroke"
+                    else -> "$strokeCount strokes"
+                }
                 Text(
-                    text = "Rev ${state.document.revision} · $strokeCount $strokeWord",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = palette.labelSecondary,
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = relay.inkSecondary,
                     maxLines = 1,
                 )
             }
@@ -530,18 +518,18 @@ private fun StudioTopBar(
             Box {
                 Surface(
                     shape = CircleShape,
-                    color = palette.surfaceElevated,
-                    border = BorderStroke(0.5.dp, palette.hairline),
+                    color = relay.elevatedSheet,
+                    border = BorderStroke(0.5.dp, relay.hairline),
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) { onToggleOverflow(true) },
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Outlined.MoreHoriz,
-                            contentDescription = "Studio options",
-                            tint = palette.labelPrimary,
+                            contentDescription = "Canvas options",
+                            tint = relay.inkPrimary,
                             modifier = Modifier.size(18.dp),
                         )
                     }
@@ -549,46 +537,42 @@ private fun StudioTopBar(
                 DropdownMenu(
                     expanded = showOverflowMenu,
                     onDismissRequest = { onToggleOverflow(false) },
+                    containerColor = relay.elevatedSheet,
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Manual IP / PIN…") },
-                        leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
-                        onClick = onManualPeer,
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Local Hand-Off (LOCAL)") },
-                        leadingIcon = { Icon(Icons.Outlined.Science, contentDescription = null) },
-                        onClick = onLocalLoopback,
-                    )
-                    DropdownMenuItem(
-                        text = { Text("New Canvas") },
-                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null) },
+                        text = { Text("New Canvas", color = relay.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.Add, contentDescription = null, tint = relay.inkPrimary) },
                         onClick = onNewCanvas,
                     )
-                    HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text("Technical Details") },
-                        leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
-                        onClick = onTechnicalDetails,
+                        text = { Text("Choose Mac or Address…", color = relay.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.Devices, contentDescription = null, tint = relay.inkPrimary) },
+                        onClick = onManualPeer,
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = relay.hairline)
+                    DropdownMenuItem(
+                        text = { Text("Transfer Details", color = relay.inkPrimary) },
+                        leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null, tint = relay.inkSecondary) },
+                        onClick = onTransferDetails,
                     )
                 }
             }
         }
 
-        // Second crisp capsule row: L4 Authority status + Peer selector
+        // Second crisp capsule row: Human status pill + Peer selector pill
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Authority status capsule
+            // Authority status pill
             Surface(
                 shape = CircleShape,
                 color = statusBg,
-                border = BorderStroke(0.5.dp, statusAccent.copy(alpha = 0.28f)),
+                border = BorderStroke(0.5.dp, statusAccent.copy(alpha = 0.25f)),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -608,11 +592,11 @@ private fun StudioTopBar(
                     }
                     Text(
                         text = when (auth) {
-                            is StudioAuthority.ActiveWriter -> "Active · L4 Writer"
-                            is StudioAuthority.ReadOnly -> "Read-Only · On ${auth.heldBy}"
+                            is StudioAuthority.ActiveWriter -> "Editing here"
+                            is StudioAuthority.ReadOnly -> "On ${auth.heldBy}"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Medium,
+                        fontWeight = FontWeight.SemiBold,
                         color = statusAccent,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -624,34 +608,35 @@ private fun StudioTopBar(
 
             // Peer selector capsule
             val activePeer = state.selectedPeer
+            val hasTarget = state.effectiveTargetAddr != null
             val peerLabel = when {
-                state.manualAddr.isNotBlank() -> "${state.manualAddr.substringBefore(':')} · Manual"
-                activePeer != null -> "${activePeer.name} · Nearby"
-                else -> "Select Peer"
+                state.manualAddr.isNotBlank() -> state.manualAddr.substringBefore(':')
+                activePeer != null -> activePeer.name
+                else -> "Choose Mac"
             }
             Surface(
                 shape = CircleShape,
-                color = palette.surfaceElevated,
-                border = BorderStroke(0.5.dp, palette.hairline),
+                color = relay.elevatedSheet,
+                border = BorderStroke(0.5.dp, relay.hairline),
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onPeerClick),
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Devices,
                         contentDescription = null,
-                        tint = if (state.effectiveTargetAddr != null) palette.systemBlue else palette.labelSecondary,
-                        modifier = Modifier.size(13.dp),
+                        tint = if (hasTarget) relay.accent else relay.inkSecondary,
+                        modifier = Modifier.size(14.dp),
                     )
                     Text(
                         text = peerLabel,
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.labelPrimary,
+                        color = relay.inkPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -664,36 +649,36 @@ private fun StudioTopBar(
 /* ---- Inline Banners ------------------------------------------------------ */
 
 @Composable
-private fun CupertinoPairingBanner(
-    palette: CupertinoPalette,
+private fun StudioPairingBanner(
+    relay: RelayColors,
     onPair: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = palette.systemBlue.copy(alpha = 0.11f),
-        border = BorderStroke(0.5.dp, palette.systemBlue.copy(alpha = 0.28f)),
+        color = relay.elevatedSheet,
+        border = BorderStroke(0.5.dp, relay.hairline),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Icon(
-                imageVector = Icons.Outlined.WifiTethering,
+                imageVector = Icons.Outlined.QrCodeScanner,
                 contentDescription = null,
-                tint = palette.systemBlue,
+                tint = relay.accent,
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "Pair with your Mac to enable 1-tap handoff",
+                text = "Pair your Mac for one-tap handoff",
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.labelPrimary,
+                color = relay.inkPrimary,
                 modifier = Modifier.weight(1f),
             )
             Surface(
                 shape = CircleShape,
-                color = palette.systemBlue,
+                color = relay.accent,
                 modifier = Modifier
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onPair),
@@ -703,7 +688,7 @@ private fun CupertinoPairingBanner(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                 )
             }
         }
@@ -711,26 +696,26 @@ private fun CupertinoPairingBanner(
 }
 
 @Composable
-private fun CupertinoErrorBanner(
+private fun StudioErrorBanner(
     message: String,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     onDismiss: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = palette.systemRed.copy(alpha = 0.12f),
-        border = BorderStroke(0.5.dp, palette.systemRed.copy(alpha = 0.30f)),
+        color = relay.crimson.copy(alpha = if (relay.isDark) 0.16f else 0.10f),
+        border = BorderStroke(0.5.dp, relay.crimson.copy(alpha = 0.28f)),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = message,
                 style = MaterialTheme.typography.labelMedium,
-                color = palette.systemRed,
+                color = relay.crimson,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -738,8 +723,8 @@ private fun CupertinoErrorBanner(
             IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
-                    contentDescription = "Dismiss error",
-                    tint = palette.systemRed,
+                    contentDescription = "Dismiss",
+                    tint = relay.crimson,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -747,7 +732,7 @@ private fun CupertinoErrorBanner(
     }
 }
 
-/* ---- Elevated 4:3 Paper Artboard ----------------------------------------- */
+/* ---- Elevated 4:3 Archival Paper Artboard -------------------------------- */
 
 @Composable
 private fun StudioArtboard(
@@ -758,13 +743,20 @@ private fun StudioArtboard(
     showToast: Boolean,
     toastText: String?,
     shakeOffsetPx: Float,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     onStrokeCommitted: (List<CanvasPoint>) -> Unit,
     onReadOnlyTouch: () -> Unit,
-    onDismissToast: () -> Unit,
+    onToastClick: () -> Unit,
 ) {
     val isReadOnly = authority is StudioAuthority.ReadOnly
-    val paperColor = remember(bgHex) { parseHexColor(bgHex, Color.White) }
+    // Render default white canvases on archival warm white (#FFFDF9) paper.
+    val paperColor = remember(bgHex, relay.paperBackground) {
+        if (bgHex.isBlank() || bgHex.equals("#FFFFFF", ignoreCase = true)) {
+            relay.paperBackground
+        } else {
+            parseHexColor(bgHex, relay.paperBackground)
+        }
+    }
     val activePoints = remember { mutableStateListOf<CanvasPoint>() }
     LaunchedEffect(isReadOnly) {
         if (isReadOnly) activePoints.clear()
@@ -775,10 +767,10 @@ private fun StudioArtboard(
             .fillMaxWidth()
             .aspectRatio(4f / 3f)
             .offset { IntOffset(shakeOffsetPx.roundToInt(), 0) },
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(24.dp),
         color = paperColor,
-        border = BorderStroke(0.5.dp, palette.hairline),
-        shadowElevation = 6.dp,
+        border = BorderStroke(0.5.dp, relay.hairline),
+        shadowElevation = if (relay.isDark) 2.dp else 6.dp,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(
@@ -789,7 +781,6 @@ private fun StudioArtboard(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (isReadOnly) {
                                 onReadOnlyTouch()
-                                // Drain gesture until lift so parent does not intercept erratically.
                                 do {
                                     val ev = awaitPointerEvent()
                                 } while (ev.changes.any { it.pressed })
@@ -799,11 +790,12 @@ private fun StudioArtboard(
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
                             activePoints.clear()
-                            val startPt = CanvasPoint(
-                                x = (down.position.x / w).toDouble().coerceIn(0.0, 1.0),
-                                y = (down.position.y / h).toDouble().coerceIn(0.0, 1.0),
+                            activePoints.add(
+                                CanvasPoint(
+                                    x = (down.position.x / w).toDouble().coerceIn(0.0, 1.0),
+                                    y = (down.position.y / h).toDouble().coerceIn(0.0, 1.0),
+                                ),
                             )
-                            activePoints.add(startPt)
                             down.consume()
 
                             while (true) {
@@ -830,11 +822,11 @@ private fun StudioArtboard(
                         }
                     },
             ) {
-                // Crisp paper background
+                // Archival warm paper sheet
                 drawRect(color = paperColor)
 
-                // Subtle Apple Freeform dot grid (#E5E5EA)
-                drawDotGrid(color = Color(0xFFE5E5EA))
+                // Subtle archival dot grid (#E6E2D8)
+                drawDotGrid(color = relay.paperDotGrid)
 
                 // Committed strokes
                 for (stroke in strokes) {
@@ -844,10 +836,11 @@ private fun StudioArtboard(
                         normalizedWidth = stroke.width,
                         kind = stroke.kind,
                         paperColor = paperColor,
+                        fallbackColor = relay.accent,
                     )
                 }
 
-                // Live in-progress stroke
+                // Live stroke in progress
                 if (activePoints.isNotEmpty()) {
                     drawStudioStroke(
                         points = activePoints,
@@ -855,11 +848,22 @@ private fun StudioArtboard(
                         normalizedWidth = tool.width,
                         kind = tool.kind,
                         paperColor = paperColor,
+                        fallbackColor = relay.accent,
                     )
                 }
             }
 
-            // Floating frosted Read-Only Lock Pill at top-center of artboard
+            // Quiet blank-canvas prompt (disappears on first stroke)
+            if (strokes.isEmpty() && activePoints.isEmpty() && !isReadOnly) {
+                Text(
+                    text = "Sketch here, then pass to Mac",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFFB3AEA3),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            }
+
+            // Floating dark-frosted Read-Only Lock Pill
             androidx.compose.animation.AnimatedVisibility(
                 visible = isReadOnly,
                 enter = fadeIn() + slideInVertically { -it / 2 },
@@ -868,11 +872,11 @@ private fun StudioArtboard(
                     .align(Alignment.TopCenter)
                     .padding(top = 12.dp),
             ) {
-                val heldBy = (authority as? StudioAuthority.ReadOnly)?.heldBy ?: "Peer"
+                val heldBy = (authority as? StudioAuthority.ReadOnly)?.heldBy ?: "Mac"
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xD91C1C1E),
-                    border = BorderStroke(0.5.dp, Color(0x33FFFFFF)),
+                    color = Color(0xE0141413),
+                    border = BorderStroke(0.5.dp, Color(0x2EFFFFFF)),
                     shadowElevation = 4.dp,
                 ) {
                     Row(
@@ -887,7 +891,7 @@ private fun StudioArtboard(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "Read-Only · Editing on $heldBy",
+                            text = "Continuing on $heldBy",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
                             color = Color.White,
@@ -896,7 +900,7 @@ private fun StudioArtboard(
                 }
             }
 
-            // Subtle floating toast pill on completed handoff
+            // Subtle floating handoff confirmation pill
             androidx.compose.animation.AnimatedVisibility(
                 visible = showToast && !toastText.isNullOrBlank(),
                 enter = fadeIn() + slideInVertically(
@@ -909,12 +913,12 @@ private fun StudioArtboard(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xE61C1C1E),
-                    border = BorderStroke(0.5.dp, Color(0x33FFFFFF)),
+                    color = Color(0xE6141413),
+                    border = BorderStroke(0.5.dp, Color(0x2EFFFFFF)),
                     shadowElevation = 6.dp,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable(onClick = onDismissToast),
+                        .clickable(onClick = onToastClick),
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -962,12 +966,13 @@ private fun DrawScope.drawStudioStroke(
     normalizedWidth: Double,
     kind: StudioToolKind,
     paperColor: Color,
+    fallbackColor: Color,
 ) {
     if (points.isEmpty()) return
     val baseColor = when (kind) {
         StudioToolKind.ERASER -> paperColor
-        StudioToolKind.MARKER -> parseHexColor(colorHex, Color(0xFF007AFF)).copy(alpha = 0.36f)
-        StudioToolKind.PEN -> parseHexColor(colorHex, Color(0xFF007AFF))
+        StudioToolKind.MARKER -> parseHexColor(colorHex, fallbackColor).copy(alpha = 0.36f)
+        StudioToolKind.PEN -> parseHexColor(colorHex, fallbackColor)
     }
     val widthMultiplier = when (kind) {
         StudioToolKind.PEN -> 1.0f
@@ -1018,37 +1023,37 @@ private fun DrawScope.drawStudioStroke(
 /* ---- Inline Sticky-Note Pill --------------------------------------------- */
 
 @Composable
-private fun CupertinoStickyNotePill(
+private fun StudioStickyNotePill(
     note: String,
     isReadOnly: Boolean,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     onClick: () -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = palette.surfaceElevated,
-        border = BorderStroke(0.5.dp, palette.hairline),
+        color = relay.elevatedSheet,
+        border = BorderStroke(0.5.dp, relay.hairline),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .clickable(role = Role.Button, onClick = onClick)
-            .alpha(if (isReadOnly) 0.72f else 1f),
+            .alpha(if (isReadOnly) 0.65f else 1f),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             Icon(
                 imageVector = Icons.Outlined.Description,
                 contentDescription = null,
-                tint = if (note.isNotBlank()) palette.systemOrange else palette.labelSecondary,
+                tint = if (note.isNotBlank()) relay.accent else relay.inkSecondary,
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = note.ifBlank { "Add a note to carry with this canvas…" },
+                text = note.ifBlank { "Add a note to carry along…" },
                 style = MaterialTheme.typography.bodySmall,
-                color = if (note.isNotBlank()) palette.labelPrimary else palette.labelSecondary,
+                color = if (note.isNotBlank()) relay.inkPrimary else relay.inkSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1057,12 +1062,12 @@ private fun CupertinoStickyNotePill(
     }
 }
 
-/* ---- Floating Cupertino Frosted Bottom Dock ------------------------------ */
+/* ---- Floating Frosted Tool Dock ------------------------------------------ */
 
 @Composable
 private fun StudioBottomDock(
     state: StudioUiState,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     onSelectColor: (String) -> Unit,
     onSelectToolKind: (StudioToolKind) -> Unit,
     onSelectWidth: (Double) -> Unit,
@@ -1071,20 +1076,20 @@ private fun StudioBottomDock(
     onPrimaryAction: () -> Unit,
 ) {
     val tool = state.document.tool
-    val toolsAlpha = if (state.isReadOnly) 0.45f else 1f
+    val toolsAlpha = if (state.isReadOnly) 0.42f else 1f
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = palette.frostedDock,
-        border = BorderStroke(0.5.dp, palette.hairline),
-        shadowElevation = 8.dp,
+        color = relay.frostedDock,
+        border = BorderStroke(0.5.dp, relay.hairline),
+        shadowElevation = if (relay.isDark) 2.dp else 6.dp,
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Row 1: 6 Apple HIG color swatches + Undo & Clear
+            // Row 1: 6 archival ink swatches + Undo & Clear
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1093,16 +1098,16 @@ private fun StudioBottomDock(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    StudioPalette.SWATCHES.forEach { swatch ->
+                    RelayInkSwatches.forEach { swatch ->
                         val selected = tool.kind != StudioToolKind.ERASER &&
                             tool.color.equals(swatch.hex, ignoreCase = true)
-                        CupertinoSwatchDot(
-                            color = parseHexColor(swatch.hex, palette.systemBlue),
+                        StudioSwatchDot(
+                            color = parseHexColor(swatch.hex, relay.accent),
                             selected = selected,
-                            ringColor = palette.labelPrimary,
+                            ringColor = relay.inkPrimary,
                             onClick = { onSelectColor(swatch.hex) },
                         )
                     }
@@ -1120,7 +1125,7 @@ private fun StudioBottomDock(
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Undo,
                             contentDescription = "Undo stroke",
-                            tint = palette.labelPrimary,
+                            tint = relay.inkPrimary,
                             modifier = Modifier.size(19.dp),
                         )
                     }
@@ -1132,14 +1137,14 @@ private fun StudioBottomDock(
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = "Clear canvas",
-                            tint = palette.systemRed,
+                            tint = relay.crimson,
                             modifier = Modifier.size(19.dp),
                         )
                     }
                 }
             }
 
-            // Row 2: Pen / Marker / Eraser segmented capsule + 3 brush weight dots
+            // Row 2: Segmented Pen / Marker / Eraser + 3 brush weight presets
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1147,10 +1152,9 @@ private fun StudioBottomDock(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Cupertino segmented control
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = palette.segmentedTrack,
+                    color = relay.secondarySurface,
                     modifier = Modifier.weight(1f),
                 ) {
                     Row(
@@ -1161,8 +1165,8 @@ private fun StudioBottomDock(
                             val selected = tool.kind == kind
                             Surface(
                                 shape = RoundedCornerShape(9.dp),
-                                color = if (selected) palette.segmentedThumb else Color.Transparent,
-                                shadowElevation = if (selected) 1.dp else 0.dp,
+                                color = if (selected) relay.elevatedSheet else Color.Transparent,
+                                shadowElevation = if (selected && !relay.isDark) 1.dp else 0.dp,
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(9.dp))
@@ -1181,15 +1185,15 @@ private fun StudioBottomDock(
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = null,
-                                        tint = if (selected) palette.labelPrimary else palette.labelSecondary,
+                                        tint = if (selected) relay.inkPrimary else relay.inkSecondary,
                                         modifier = Modifier.size(12.dp),
                                     )
-                                    Spacer(Modifier.width(3.dp))
+                                    Spacer(Modifier.width(4.dp))
                                     Text(
                                         text = kind.label,
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (selected) palette.labelPrimary else palette.labelSecondary,
+                                        color = if (selected) relay.inkPrimary else relay.inkSecondary,
                                         maxLines = 1,
                                         softWrap = false,
                                     )
@@ -1202,7 +1206,7 @@ private fun StudioBottomDock(
                 // 3 brush weight selector dots
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = palette.segmentedTrack,
+                    color = relay.secondarySurface,
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
@@ -1220,7 +1224,7 @@ private fun StudioBottomDock(
                                 modifier = Modifier
                                     .size(22.dp)
                                     .clip(CircleShape)
-                                    .background(if (selected) palette.segmentedThumb else Color.Transparent)
+                                    .background(if (selected) relay.elevatedSheet else Color.Transparent)
                                     .clickable(role = Role.RadioButton) { onSelectWidth(preset.width) },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1228,7 +1232,7 @@ private fun StudioBottomDock(
                                     modifier = Modifier
                                         .size(dotSize)
                                         .background(
-                                            if (selected) palette.labelPrimary else palette.labelSecondary,
+                                            if (selected) relay.inkPrimary else relay.inkSecondary,
                                             CircleShape,
                                         ),
                                 )
@@ -1238,10 +1242,10 @@ private fun StudioBottomDock(
                 }
             }
 
-            // Row 3: Prominent full-width Cupertino Handoff CTA pill
-            CupertinoHandoffButton(
+            // Row 3: Prominent full-width International Relay Vermilion capsule CTA
+            StudioHandoffButton(
                 state = state,
-                palette = palette,
+                relay = relay,
                 onClick = onPrimaryAction,
             )
         }
@@ -1249,7 +1253,7 @@ private fun StudioBottomDock(
 }
 
 @Composable
-private fun CupertinoSwatchDot(
+private fun StudioSwatchDot(
     color: Color,
     selected: Boolean,
     ringColor: Color,
@@ -1285,14 +1289,14 @@ private fun CupertinoSwatchDot(
 }
 
 @Composable
-private fun CupertinoHandoffButton(
+private fun StudioHandoffButton(
     state: StudioUiState,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     onClick: () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val pressScale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1.0f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 600f),
         label = "ctaScale",
@@ -1305,20 +1309,20 @@ private fun CupertinoHandoffButton(
 
     val bgColor by animateColorAsState(
         targetValue = when {
-            isReceiving -> palette.systemGreen
-            readOnly != null -> palette.pillNeutralBg
-            else -> palette.systemBlue
+            isReceiving -> relay.emerald
+            readOnly != null -> relay.tintedPill
+            else -> relay.accent
         },
         label = "ctaBg",
     )
-    val contentColor = if (readOnly != null && !isReceiving) palette.labelSecondary else Color.White
+    val contentColor = if (readOnly != null && !isReceiving) relay.inkSecondary else Color.White
 
     val label = when {
         isSending -> "Continuing on ${state.effectiveTargetName}…"
         isReceiving -> "Receiving canvas…"
-        readOnly != null -> "Waiting for ${readOnly.heldBy}…"
+        readOnly != null -> "Waiting for ${readOnly.heldBy}"
         state.effectiveTargetAddr != null -> "Continue on ${state.effectiveTargetName}"
-        else -> "Choose Mac or Enter IP"
+        else -> "Choose a Mac"
     }
 
     val clickable = readOnly == null && !isBusy
@@ -1327,11 +1331,8 @@ private fun CupertinoHandoffButton(
         modifier = Modifier
             .fillMaxWidth()
             .height(50.dp)
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(RoundedCornerShape(25.dp))
+            .scale(pressScale)
+            .clip(CircleShape)
             .clickable(
                 enabled = clickable,
                 interactionSource = interactionSource,
@@ -1339,7 +1340,7 @@ private fun CupertinoHandoffButton(
                 role = Role.Button,
                 onClick = onClick,
             ),
-        shape = RoundedCornerShape(25.dp),
+        shape = CircleShape,
         color = bgColor,
     ) {
         Row(
@@ -1356,15 +1357,19 @@ private fun CupertinoHandoffButton(
                 Spacer(Modifier.width(10.dp))
             } else if (readOnly != null) {
                 Icon(
-                    imageVector = Icons.Outlined.WifiTethering,
+                    imageVector = Icons.Outlined.Lock,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(17.dp),
                 )
                 Spacer(Modifier.width(8.dp))
             } else {
                 Icon(
-                    imageVector = Icons.Outlined.Devices,
+                    imageVector = if (state.effectiveTargetAddr != null) {
+                        Icons.AutoMirrored.Outlined.Send
+                    } else {
+                        Icons.Outlined.Devices
+                    },
                     contentDescription = null,
                     tint = contentColor,
                     modifier = Modifier.size(18.dp),
@@ -1383,7 +1388,120 @@ private fun CupertinoHandoffButton(
     }
 }
 
-/* ---- Clean Cupertino Dialogs --------------------------------------------- */
+/* ---- Clean Transfer Details Bottom Sheet --------------------------------- */
+
+@Composable
+private fun TransferDetailsSheetContent(
+    state: StudioUiState,
+    relay: RelayColors,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.l),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Transfer Details",
+                style = MaterialTheme.typography.titleLarge,
+                color = relay.inkPrimary,
+            )
+            StatusChip(
+                text = if (state.isReadOnly) "Viewing" else "Editing here",
+                tone = if (state.isReadOnly) Tone.Warning else Tone.Success,
+                showDot = !state.isReadOnly,
+                icon = if (state.isReadOnly) Icons.Outlined.Lock else null,
+            )
+        }
+
+        val receipt = state.lastReceipt
+        if (receipt == null) {
+            RelayInsetGroup(header = "Status") {
+                KeyValueRow(label = "Canvas", value = state.document.title)
+                RelayHairlineDivider(startIndent = Space.l)
+                KeyValueRow(
+                    label = "Connection",
+                    value = if (state.listenerReady) "Ready on Wi-Fi" else "Starting…",
+                )
+                if (state.listenAddr.isNotBlank()) {
+                    RelayHairlineDivider(startIndent = Space.l)
+                    KeyValueRow(label = "Local Address", value = state.listenAddr, mono = true)
+                }
+            }
+            Text(
+                text = "Tap Continue on Mac when you're ready to pass this canvas over Wi-Fi.",
+                style = MaterialTheme.typography.bodySmall,
+                color = relay.inkSecondary,
+            )
+        } else {
+            val totalBytes = (receipt.bytesSent + receipt.bytesRecv).coerceAtLeast(0L)
+            RelayInsetGroup(header = "Last Handoff") {
+                KeyValueRow(
+                    label = "Device",
+                    value = receipt.peerName,
+                )
+                RelayHairlineDivider(startIndent = Space.l)
+                KeyValueRow(
+                    label = "Direction",
+                    value = when (receipt.direction) {
+                        "received" -> "Received on this phone"
+                        "local_loopback" -> "Checked on this phone"
+                        else -> "Passed to ${receipt.peerName}"
+                    },
+                )
+                RelayHairlineDivider(startIndent = Space.l)
+                KeyValueRow(
+                    label = "Speed",
+                    value = formatMs(receipt.elapsedMs),
+                    mono = true,
+                )
+                RelayHairlineDivider(startIndent = Space.l)
+                KeyValueRow(
+                    label = "Data",
+                    value = formatBytes(totalBytes),
+                    mono = true,
+                )
+                RelayHairlineDivider(startIndent = Space.l)
+                KeyValueRow(
+                    label = "Integrity",
+                    value = if (receipt.sha256Verified) "Verified" else "Unconfirmed",
+                )
+                RelayHairlineDivider(startIndent = Space.l)
+                KeyValueRow(
+                    label = "Path",
+                    value = if (receipt.evidenceClass == "physical") "Direct over Wi-Fi" else "Local check",
+                )
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(46.dp)
+                .clip(CircleShape)
+                .clickable(role = Role.Button, onClick = onDismiss),
+            shape = CircleShape,
+            color = relay.tintedPill,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = "Done",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = relay.inkPrimary,
+                )
+            }
+        }
+    }
+}
+
+/* ---- Clean Dialogs ------------------------------------------------------- */
 
 @Composable
 private fun RenameCanvasDialog(
@@ -1391,26 +1509,30 @@ private fun RenameCanvasDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
+    val relay = LocalRelayColors.current
     var text by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Rename Canvas") },
+        containerColor = relay.elevatedSheet,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Rename Canvas", color = relay.inkPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it.take(64) },
                 singleLine = true,
-                label = { Text("Canvas title") },
+                shape = RoundedCornerShape(10.dp),
+                label = { Text("Title") },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(text) }, enabled = text.trim().isNotEmpty()) {
-                Text("Save")
+                Text("Save", color = relay.accent, fontWeight = FontWeight.SemiBold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = relay.inkSecondary) }
         },
     )
 }
@@ -1421,35 +1543,42 @@ private fun StickyNoteDialog(
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit,
 ) {
+    val relay = LocalRelayColors.current
     var text by remember(initial) { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Canvas Note") },
+        containerColor = relay.elevatedSheet,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Canvas Note", color = relay.inkPrimary) },
         text = {
             OutlinedTextField(
                 value = text,
                 onValueChange = { text = it.take(280) },
                 minLines = 2,
                 maxLines = 4,
-                label = { Text("Carried with the canvas to Mac") },
+                shape = RoundedCornerShape(10.dp),
+                label = { Text("Carried with your canvas") },
                 modifier = Modifier.fillMaxWidth(),
             )
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(text) }) { Text("Save") }
+            TextButton(onClick = { onConfirm(text) }) {
+                Text("Save", color = relay.accent, fontWeight = FontWeight.SemiBold)
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = relay.inkSecondary) }
         },
     )
 }
 
 @Composable
-private fun PeerAndManualDialog(
+private fun PeerPickerDialog(
     state: StudioUiState,
-    palette: CupertinoPalette,
+    relay: RelayColors,
     onSelectPeer: (String?) -> Unit,
     onSaveManual: (addr: String, pin: String) -> Unit,
+    onPair: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     var addr by remember(state.manualAddr) { mutableStateOf(state.manualAddr) }
@@ -1457,7 +1586,9 @@ private fun PeerAndManualDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Continue Destination") },
+        containerColor = relay.elevatedSheet,
+        shape = RoundedCornerShape(24.dp),
+        title = { Text("Continue On", color = relay.inkPrimary) },
         text = {
             Column(
                 modifier = Modifier
@@ -1467,18 +1598,22 @@ private fun PeerAndManualDialog(
             ) {
                 if (state.nearbyPeers.isNotEmpty()) {
                     Text(
-                        text = "Nearby Carry-On devices",
+                        text = "Nearby on Wi-Fi",
                         style = MaterialTheme.typography.labelMedium,
-                        color = palette.labelSecondary,
+                        color = relay.inkSecondary,
                     )
                     state.nearbyPeers.forEach { peer: StudioPeerOption ->
                         val selected = state.manualAddr.isBlank() && state.selectedPeer?.id == peer.id
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) palette.systemBlue.copy(alpha = 0.12f) else palette.pillNeutralBg,
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) relay.accent.copy(alpha = 0.12f) else relay.secondarySurface,
+                            border = BorderStroke(
+                                0.5.dp,
+                                if (selected) relay.accent.copy(alpha = 0.4f) else relay.hairline,
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable { onSelectPeer(peer.id) },
                         ) {
                             Row(
@@ -1489,7 +1624,7 @@ private fun PeerAndManualDialog(
                                 Icon(
                                     imageVector = Icons.Outlined.Devices,
                                     contentDescription = null,
-                                    tint = if (selected) palette.systemBlue else palette.labelSecondary,
+                                    tint = if (selected) relay.accent else relay.inkSecondary,
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Column(Modifier.weight(1f)) {
@@ -1497,38 +1632,52 @@ private fun PeerAndManualDialog(
                                         text = peer.name,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium,
+                                        color = relay.inkPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Text(
                                         text = peer.address,
                                         style = ConsoleTextStyle,
-                                        color = palette.labelSecondary,
+                                        color = relay.inkSecondary,
                                     )
                                 }
                                 if (selected) {
                                     Icon(
                                         imageVector = Icons.Outlined.CheckCircle,
                                         contentDescription = "Selected",
-                                        tint = palette.systemBlue,
+                                        tint = relay.accent,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
                             }
                         }
                     }
-                    HorizontalDivider()
+                    HorizontalDivider(thickness = 0.5.dp, color = relay.hairline)
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(Icons.Outlined.Wifi, contentDescription = null, tint = relay.inkSecondary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "No Macs spotted yet. Open Carry-On on your Mac, or enter its address below.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = relay.inkSecondary,
+                        )
+                    }
                 }
 
                 Text(
-                    text = "Manual LAN address",
+                    text = "Manual address",
                     style = MaterialTheme.typography.labelMedium,
-                    color = palette.labelSecondary,
+                    color = relay.inkSecondary,
                 )
                 OutlinedTextField(
                     value = addr,
                     onValueChange = { addr = it },
                     singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
                     label = { Text("IP:Port (e.g. 192.168.1.20:48961)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1536,112 +1685,25 @@ private fun PeerAndManualDialog(
                     value = pin,
                     onValueChange = { pin = it },
                     singleLine = true,
-                    label = { Text("Optional 64-hex PIN (blank = paired trust)") },
+                    shape = RoundedCornerShape(10.dp),
+                    label = { Text("Device ID (optional if paired)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                if (state.listenAddr.isNotBlank()) {
-                    HorizontalDivider()
-                    Text(
-                        text = "This device listens at ${state.listenAddr}",
-                        style = ConsoleTextStyle,
-                        color = palette.labelSecondary,
-                    )
-                    if (state.ownShortPin.isNotBlank()) {
-                        Text(
-                            text = "Pin: ${state.ownShortPin} (${state.trustedPeerCount} paired)",
-                            style = ConsoleTextStyle,
-                            color = palette.labelSecondary,
-                        )
-                    }
+                TextButton(onClick = onPair) {
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = relay.accent, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan QR to pair a new Mac", color = relay.accent)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSaveManual(addr, pin) }) { Text("Apply") }
+            TextButton(onClick = { onSaveManual(addr, pin) }) {
+                Text("Save", color = relay.accent, fontWeight = FontWeight.SemiBold)
+            }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
-}
-
-@Composable
-private fun TechnicalDetailsDialog(
-    state: StudioUiState,
-    palette: CupertinoPalette,
-    onDismiss: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Studio Engine Details") },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "Protocol: org.carryon.studio.v1 over org.carryon.editor (TLS 1.3 + L4 authority transfer).",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.labelSecondary,
-                )
-                Text(
-                    text = "Listener: ${state.listenAddr.ifBlank { "not bound" }} · Pin ${state.ownShortPin.ifBlank { "…" }}",
-                    style = ConsoleTextStyle,
-                )
-                Text(
-                    text = "Doc ID: ${state.document.id} · Rev ${state.document.revision} · Last editor: ${state.document.lastEditor}",
-                    style = ConsoleTextStyle,
-                )
-
-                state.lastReceipt?.let { r ->
-                    HorizontalDivider()
-                    Text(
-                        text = "Last handoff (${r.evidenceClass.uppercase()})",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = r.disclosure(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.labelSecondary,
-                    )
-                    Text(
-                        text = "Elapsed: ${r.elapsedMs} ms · Sent ${formatBytes(r.bytesSent)} · Recv ${formatBytes(r.bytesRecv)}",
-                        style = ConsoleTextStyle,
-                    )
-                    Text(
-                        text = "SHA-256: ${r.docHash.take(20)}… (verified=${r.sha256Verified})",
-                        style = ConsoleTextStyle,
-                    )
-                    Text(
-                        text = "Session: ${r.sessionId.take(18)}… · Cut ${r.cutNumber} · Epoch ${r.authorityEpoch ?: "—"} · may_mutate=${r.mayMutateAfter}",
-                        style = ConsoleTextStyle,
-                    )
-                    Text(
-                        text = "Evidence bundle verified: ${r.evidenceVerified}",
-                        style = ConsoleTextStyle,
-                    )
-                }
-
-                if (state.statusLog.isNotEmpty()) {
-                    HorizontalDivider()
-                    Text(
-                        text = "Engine log",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    state.statusLog.takeLast(12).forEach { line ->
-                        Text(text = line, style = ConsoleTextStyle)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done") }
+            TextButton(onClick = onDismiss) { Text("Close", color = relay.inkSecondary) }
         },
     )
 }
