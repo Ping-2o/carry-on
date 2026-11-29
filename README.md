@@ -56,10 +56,10 @@ writers. Full comparison: [`docs/COMPARISON.md`](docs/COMPARISON.md).
 
 *Rendered automatically in CI from deterministic UI fixtures (full light and dark sets in [`docs/screenshots/`](docs/screenshots/)). Screenshots are presentation evidence only — they upgrade no platform claim (§2).*
 
-## Try it (v1.2.1 Release & CI artifacts)
+## Try it (v1.2.2 Release & CI artifacts)
 
 To try the native apps without compiling Rust, Swift, or Android locally, download the
-prebuilt binaries from the [**`v1.2.1` GitHub Release**](https://github.com/Ping-2o/carry-on/releases/tag/v1.2.1)
+prebuilt binaries from the [**`v1.2.2` GitHub Release**](https://github.com/Ping-2o/carry-on/releases/tag/v1.2.2)
 (or grab the latest build from any green [**CI workflow run**](https://github.com/Ping-2o/carry-on/actions/workflows/ci.yml)
 under **Actions → CI → latest green run on `main` → Artifacts**):
 
