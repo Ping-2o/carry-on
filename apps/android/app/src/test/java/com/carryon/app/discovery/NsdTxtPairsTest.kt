@@ -84,7 +84,7 @@ class NsdTxtPairsTest {
 
         assertNull(NsdAddressPicker.pickBestHost(listOf(loopbackV4, linkLocalV4)))
         assertEquals("10.0.0.15", NsdAddressPicker.pickBestHost(listOf(globalV6, loopbackV4, lanV4)))
-        assertEquals("2001:db8::42", NsdAddressPicker.pickBestHost(listOf(globalV6)))
+        assertEquals(globalV6.hostAddress, NsdAddressPicker.pickBestHost(listOf(globalV6)))
     }
 
     @Test
