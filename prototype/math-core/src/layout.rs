@@ -116,8 +116,8 @@ impl Layout {
 
             // Group child blocks by parent, preserving child-block order.
             let mut children_by_parent: Vec<Vec<usize>> = vec![Vec::new(); parent.num_blocks()];
-            for cb in 0..child.num_blocks() {
-                let any_coord = child.blocks[cb][0];
+            for (cb, block) in child.blocks.iter().enumerate() {
+                let any_coord = block[0];
                 let p = parent.block_of[any_coord];
                 children_by_parent[p].push(cb);
             }
