@@ -1,0 +1,57 @@
+# Render the 45-second РКНП promo video (docs/rknp/video/index.html) in the
+# cloud via HyperFrames and upload CarryOn-RKNP-Promo.mp4 as an artifact.
+name: RKNP Promo Video
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/rknp/video/**'
+      - '.github/workflows/rknp-video.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: rknp-video-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  render-video:
+    name: Render CarryOn-RKNP-Promo.mp4 (HyperFrames)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HYPERFRAMES_SKIP_SKILLS: '1'
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+      - name: Verify ffmpeg and Chromium
+        run: |
+          command -v ffmpeg >/dev/null || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          ffmpeg -version | head -n 1
+          which google-chrome chromium chromium-browser || true
+      - name: Install HyperFrames CLI
+        run: npm install -g hyperframes
+      - name: Lint and validate composition
+        run: |
+          hyperframes lint docs/rknp/video
+          hyperframes validate docs/rknp/video
+      - name: Render 1080p 30fps MP4
+        run: |
+          OUT="$RUNNER_TEMP/CarryOn-RKNP-Promo.mp4"
+          hyperframes render docs/rknp/video --fps 30 --quality high --output "$OUT"
+          test -s "$OUT"
+          ls -lh "$OUT"
+          ffprobe -i "$OUT" -show_format -show_streams -v error | head -n 35
+      - name: Upload CarryOn-RKNP-Promo.mp4
+        uses: actions/upload-artifact@v7
+        with:
+          name: CarryOn-RKNP-Promo
+          path: ${{ runner.temp }}/CarryOn-RKNP-Promo.mp4
+          retention-days: 30
+          compression-level: 0

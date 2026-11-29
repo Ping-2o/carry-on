@@ -1,0 +1,1101 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <title>Carry-On — Промо РКНП</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: #060912;
+        color: #f8fafc;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto,
+          "Helvetica Neue", Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+      }
+
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+      }
+
+      /* Full-bleed backdrop lives on a child element, never on #root */
+      .stage-bg {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 20% 20%, #0d2438 0%, #070b14 55%, #05070e 100%);
+        overflow: hidden;
+      }
+
+      .orb {
+        position: absolute;
+        border-radius: 50%;
+        pointer-events: none;
+      }
+      .orb-teal {
+        width: 820px;
+        height: 820px;
+        top: -180px;
+        left: -140px;
+        background: radial-gradient(circle, rgba(20, 184, 166, 0.24) 0%, rgba(20, 184, 166, 0) 70%);
+      }
+      .orb-blue {
+        width: 900px;
+        height: 900px;
+        bottom: -260px;
+        right: -180px;
+        background: radial-gradient(circle, rgba(10, 132, 255, 0.22) 0%, rgba(10, 132, 255, 0) 70%);
+      }
+      .stage-grid {
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+          linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        background-size: 64px 64px;
+      }
+
+      .clip {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+      }
+
+      .scene {
+        position: absolute;
+        inset: 0;
+        width: 1920px;
+        height: 1080px;
+        padding: 88px 112px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+
+      /* Shared typography & pills */
+      .eyebrow {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 24px;
+        border-radius: 999px;
+        background: rgba(20, 184, 166, 0.16);
+        border: 1px solid rgba(45, 212, 191, 0.38);
+        color: #5eead4;
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        align-self: flex-start;
+      }
+      .eyebrow-dot {
+        display: inline-block;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        background: #2dd4bf;
+      }
+
+      .hero-title {
+        font-size: 104px;
+        line-height: 1.06;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        color: #ffffff;
+        margin: 0;
+      }
+      .hero-accent {
+        color: #2dd4bf;
+      }
+      .hero-sub {
+        font-size: 36px;
+        line-height: 1.35;
+        font-weight: 500;
+        color: #cbd5e1;
+        max-width: 1280px;
+        margin: 0;
+      }
+
+      .section-title {
+        font-size: 68px;
+        line-height: 1.1;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+        color: #ffffff;
+        margin: 0;
+      }
+
+      .glass-card {
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 28px;
+        padding: 40px 38px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.42);
+      }
+
+      /* Scene 1: Hook */
+      .hook-wrap {
+        align-items: center;
+        text-align: center;
+        gap: 32px;
+      }
+      .brand-mark {
+        width: 112px;
+        height: 112px;
+        border-radius: 28px;
+        background: linear-gradient(135deg, #14b8a6 0%, #0a84ff 100%);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 24px 60px rgba(20, 184, 166, 0.35);
+      }
+      .hook-title-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        align-items: center;
+      }
+      .hook-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px 32px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        font-size: 28px;
+        font-weight: 600;
+        color: #e2e8f0;
+      }
+
+      /* Scene 2: Problem */
+      .problem-wrap {
+        gap: 44px;
+      }
+      .problem-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 32px;
+        width: 100%;
+      }
+      .problem-card {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+      }
+      .problem-badge {
+        display: inline-flex;
+        align-self: flex-start;
+        padding: 8px 18px;
+        border-radius: 999px;
+        background: rgba(255, 69, 58, 0.18);
+        border: 1px solid rgba(255, 69, 58, 0.45);
+        color: #fca5a5;
+        font-size: 20px;
+        font-weight: 700;
+      }
+      .problem-card-title {
+        font-size: 36px;
+        font-weight: 700;
+        color: #ffffff;
+        margin: 0;
+      }
+      .problem-card-body {
+        font-size: 26px;
+        line-height: 1.42;
+        color: #cbd5e1;
+        margin: 0;
+      }
+      .solution-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 28px 38px;
+        border-radius: 24px;
+        background: linear-gradient(90deg, rgba(20, 184, 166, 0.22) 0%, rgba(10, 132, 255, 0.22) 100%);
+        border: 1px solid rgba(45, 212, 191, 0.4);
+      }
+      .solution-banner-text {
+        font-size: 30px;
+        font-weight: 600;
+        color: #ffffff;
+        margin: 0;
+      }
+
+      /* Scene 3: Studio Live Canvas Showcase */
+      .studio-wrap {
+        padding: 58px 84px 72px 84px;
+        justify-content: flex-start;
+        gap: 28px;
+      }
+      .studio-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+      }
+      .studio-stage {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        height: 760px;
+        gap: 48px;
+      }
+
+      /* Android Phone Frame */
+      .phone-frame {
+        position: relative;
+        width: 440px;
+        height: 730px;
+        border-radius: 52px;
+        background: #141923;
+        border: 3px solid rgba(255, 255, 255, 0.2);
+        padding: 20px;
+        box-shadow: 0 36px 90px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        flex-shrink: 0;
+      }
+      .phone-screen {
+        flex: 1;
+        border-radius: 36px;
+        background: #f2f2f7;
+        padding: 20px 18px 18px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        overflow: hidden;
+        color: #0f172a;
+      }
+      .device-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .device-label {
+        font-size: 20px;
+        font-weight: 700;
+        color: #0f172a;
+      }
+      .auth-pill {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 34px;
+        min-width: 176px;
+        border-radius: 999px;
+        font-size: 16px;
+        font-weight: 700;
+        padding: 0 14px;
+      }
+      .auth-writer {
+        background: #dcfce7;
+        color: #166534;
+        border: 1px solid #86efac;
+      }
+      .auth-readonly {
+        background: #fef3c7;
+        color: #92400e;
+        border: 1px solid #fcd34d;
+      }
+
+      .artboard {
+        position: relative;
+        width: 100%;
+        background: #ffffff;
+        border-radius: 20px;
+        border: 1px solid rgba(15, 23, 42, 0.12);
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+      }
+      .phone-artboard {
+        height: 360px;
+      }
+      .mac-artboard {
+        flex: 1;
+        height: 470px;
+      }
+      .dot-grid {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(#cbd5e1 1.6px, transparent 1.6px);
+        background-size: 24px 24px;
+      }
+      .canvas-svg {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+
+      .lock-banner {
+        position: absolute;
+        top: 16px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 10px 20px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.9);
+        color: #fef3c7;
+        border: 1px solid rgba(251, 191, 36, 0.6);
+        font-size: 17px;
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      .studio-dock {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        border-radius: 20px;
+        background: #ffffff;
+        border: 1px solid rgba(15, 23, 42, 0.1);
+      }
+      .swatches {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .swatch {
+        display: inline-block;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+      }
+      .swatch-active {
+        box-shadow: 0 0 0 3px #ffffff, 0 0 0 5px #0a84ff;
+      }
+
+      .cta-pill {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 52px;
+        border-radius: 26px;
+        background: linear-gradient(135deg, #0d9488 0%, #0a84ff 100%);
+        color: #ffffff;
+        font-size: 20px;
+        font-weight: 700;
+        padding: 0 24px;
+        box-shadow: 0 10px 24px rgba(10, 132, 255, 0.35);
+      }
+
+      /* MacBook Window Frame */
+      .mac-frame {
+        position: relative;
+        flex: 1;
+        height: 730px;
+        border-radius: 28px;
+        background: #f2f2f7;
+        border: 2px solid rgba(255, 255, 255, 0.25);
+        box-shadow: 0 36px 90px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        color: #0f172a;
+      }
+      .mac-titlebar {
+        height: 56px;
+        background: #e9ecf2;
+        border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .traffic-lights {
+        display: flex;
+        gap: 10px;
+      }
+      .tl-dot {
+        display: inline-block;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+      }
+      .mac-body {
+        flex: 1;
+        padding: 22px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .mac-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+      }
+
+      /* Flying TLS 1.3 transfer beam between devices */
+      .beam-lane {
+        position: absolute;
+        left: 380px;
+        top: 318px;
+        width: 420px;
+        height: 84px;
+        pointer-events: none;
+        z-index: 20;
+      }
+      .packet-pill {
+        position: absolute;
+        top: 12px;
+        left: 0;
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 24px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #0d9488 0%, #0a84ff 100%);
+        border: 2px solid #99f6e4;
+        color: #ffffff;
+        font-size: 20px;
+        font-weight: 700;
+        box-shadow: 0 12px 36px rgba(20, 184, 166, 0.6);
+        white-space: nowrap;
+      }
+
+      .studio-l4-footer {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+      }
+      .studio-l4-chip {
+        padding: 12px 28px;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.85);
+        border: 1px solid rgba(45, 212, 191, 0.45);
+        color: #e2e8f0;
+        font-size: 24px;
+        font-weight: 600;
+      }
+
+      /* Scene 4: Architecture & Security */
+      .arch-wrap {
+        gap: 48px;
+      }
+      .pipeline-row {
+        display: grid;
+        grid-template-columns: repeat(5, 1fr);
+        gap: 22px;
+        width: 100%;
+      }
+      .pipe-node {
+        background: rgba(15, 23, 42, 0.84);
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        border-radius: 24px;
+        padding: 32px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .pipe-num {
+        width: 48px;
+        height: 48px;
+        border-radius: 14px;
+        background: linear-gradient(135deg, #14b8a6 0%, #0a84ff 100%);
+        color: #ffffff;
+        font-size: 24px;
+        font-weight: 800;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .pipe-title {
+        font-size: 30px;
+        font-weight: 700;
+        color: #ffffff;
+        margin: 0;
+      }
+      .pipe-sub {
+        font-size: 22px;
+        line-height: 1.38;
+        color: #cbd5e1;
+        margin: 0;
+      }
+      .sec-banner {
+        padding: 28px 36px;
+        border-radius: 22px;
+        background: rgba(20, 184, 166, 0.14);
+        border: 1px solid rgba(45, 212, 191, 0.42);
+        font-size: 28px;
+        font-weight: 600;
+        color: #f0fdfa;
+      }
+
+      /* Scene 5: Real Measured Numbers */
+      .metrics-wrap {
+        gap: 38px;
+      }
+      .metrics-list {
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+        width: 100%;
+      }
+      .metric-row {
+        background: rgba(15, 23, 42, 0.84);
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        border-radius: 24px;
+        padding: 28px 36px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+      .metric-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 24px;
+      }
+      .metric-val {
+        font-size: 46px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #2dd4bf;
+        font-variant-numeric: tabular-nums;
+      }
+      .metric-desc {
+        font-size: 28px;
+        font-weight: 600;
+        color: #f8fafc;
+        flex: 1;
+      }
+      .metric-tag {
+        padding: 8px 18px;
+        border-radius: 999px;
+        font-size: 18px;
+        font-weight: 700;
+        background: rgba(10, 132, 255, 0.2);
+        border: 1px solid rgba(56, 189, 248, 0.45);
+        color: #bae6fd;
+      }
+      .metric-tag-phys {
+        background: rgba(34, 197, 94, 0.2);
+        border: 1px solid rgba(74, 222, 128, 0.5);
+        color: #bbf7d0;
+      }
+      .bar-track {
+        width: 100%;
+        height: 16px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+      }
+      .bar-fill {
+        display: block;
+        width: 100%;
+        height: 16px;
+        border-radius: 8px;
+        transform-origin: left center;
+        background: linear-gradient(90deg, #14b8a6 0%, #0a84ff 100%);
+      }
+
+      /* Scene 6: Outro */
+      .outro-wrap {
+        align-items: center;
+        text-align: center;
+        gap: 30px;
+      }
+      .url-pill {
+        padding: 20px 44px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #0d9488 0%, #0a84ff 100%);
+        color: #ffffff;
+        font-size: 36px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        box-shadow: 0 24px 64px rgba(10, 132, 255, 0.4);
+      }
+      .outro-note {
+        font-size: 24px;
+        font-weight: 500;
+        color: #cbd5e1;
+      }
+
+      /* Persistent subtle progress bar on Track 2 */
+      .progress-overlay {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 8px;
+        background: rgba(255, 255, 255, 0.08);
+      }
+      .progress-bar {
+        display: block;
+        width: 1920px;
+        height: 8px;
+        background: linear-gradient(90deg, #14b8a6 0%, #0a84ff 100%);
+        transform-origin: left center;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="carryon-rknp"
+      data-width="1920"
+      data-height="1080"
+      data-duration="45"
+    >
+      <!-- Track 0: Persistent ambient studio stage -->
+      <div id="bg-stage" class="clip" data-start="0" data-duration="45" data-track-index="0">
+        <div class="stage-bg">
+          <div id="orb-teal" class="orb orb-teal"></div>
+          <div id="orb-blue" class="orb orb-blue"></div>
+          <div class="stage-grid"></div>
+        </div>
+      </div>
+
+      <!-- Scene 1 (0s - 6.5s): Opening Hook -->
+      <section id="scene-hook" class="clip" data-start="0" data-duration="6.5" data-track-index="1">
+        <div class="scene hook-wrap">
+          <div id="s1-mark" class="brand-mark">
+            <svg width="62" height="62" viewBox="0 0 64 64" fill="none">
+              <rect x="8" y="14" width="24" height="36" rx="6" stroke="#FFFFFF" stroke-width="4.5" />
+              <rect x="34" y="20" width="22" height="24" rx="5" stroke="#FFFFFF" stroke-width="4.5" />
+              <path d="M24 32H42M37 26L43 32L37 38" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="hook-title-stack">
+            <div id="s1-line1" class="hero-title">Начни на телефоне.</div>
+            <div id="s1-line2" class="hero-title">
+              Продолжи на <span class="hero-accent">Mac</span>. В одно касание.
+            </div>
+          </div>
+          <div id="s1-pill" class="hook-pill">
+            Carry-On · Кроссплатформенный движок продолжения работы
+          </div>
+        </div>
+      </section>
+
+      <!-- Scene 2 (6.5s - 13s): The Problem -->
+      <section id="scene-problem" class="clip" data-start="6.5" data-duration="6.5" data-track-index="1">
+        <div class="scene problem-wrap">
+          <div id="s2-eyebrow" class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            Проблема
+          </div>
+          <div id="s2-title" class="section-title">Почему переход между устройствами всё ещё сломан?</div>
+          <div class="problem-grid">
+            <div id="s2-c1" class="glass-card problem-card">
+              <div class="problem-badge">Закрыто</div>
+              <div class="problem-card-title">Apple Handoff</div>
+              <div class="problem-card-body">
+                Отлично работает внутри одной экосистемы, но недоступен между macOS и Android.
+              </div>
+            </div>
+            <div id="s2-c2" class="glass-card problem-card">
+              <div class="problem-badge">Теряет контекст</div>
+              <div class="problem-card-title">Облако и файлы</div>
+              <div class="problem-card-body">
+                Требует интернет, сбрасывает несохранённый буфер и инструмент, порождает конфликты копий.
+              </div>
+            </div>
+            <div id="s2-c3" class="glass-card problem-card">
+              <div class="problem-badge">Непереносимо</div>
+              <div class="problem-card-title">Миграция процессов</div>
+              <div class="problem-card-body">
+                Перенос памяти CRIU требует одинаковую ОС и архитектуру CPU — не работает macOS ⇄ Android.
+              </div>
+            </div>
+          </div>
+          <div id="s2-banner" class="solution-banner">
+            <div class="solution-banner-text">
+              Carry-On переносит типизированное состояние — без облака и без переноса процессов.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scene 3 (13s - 26s): Carry-On Studio Hero Showcase -->
+      <section id="scene-studio" class="clip" data-start="13" data-duration="13" data-track-index="1">
+        <div class="scene studio-wrap">
+          <div id="s3-top" class="studio-top">
+            <div class="eyebrow">
+              <span class="eyebrow-dot"></span>
+              Carry-On Studio · Живой перенос Mac ⇄ Android
+            </div>
+            <div class="hook-pill">org.carryon.studio.v1 · TLS 1.3 · L4 Single-Writer</div>
+          </div>
+
+          <div class="studio-stage">
+            <!-- Left: Android Phone -->
+            <div id="s3-phone" class="phone-frame">
+              <div class="phone-screen">
+                <div class="device-header">
+                  <div class="device-label">Android · Studio</div>
+                  <div id="s3-phone-badge-w" class="auth-pill auth-writer">L4 Writer</div>
+                </div>
+                <div class="artboard phone-artboard">
+                  <div class="dot-grid"></div>
+                  <svg class="canvas-svg" viewBox="0 0 400 300" fill="none">
+                    <path
+                      id="s3-phone-stroke1"
+                      d="M 48 210 Q 115 70 190 155 T 330 95"
+                      stroke="#0A84FF"
+                      stroke-width="11"
+                      stroke-linecap="round"
+                      stroke-dasharray="440"
+                      stroke-dashoffset="440"
+                    />
+                    <path
+                      id="s3-phone-stroke2"
+                      d="M 80 245 Q 195 190 265 240 T 355 175"
+                      stroke="#FF3B30"
+                      stroke-width="11"
+                      stroke-linecap="round"
+                      stroke-dasharray="360"
+                      stroke-dashoffset="360"
+                    />
+                  </svg>
+                  <div id="s3-phone-lock" class="lock-banner">Read-Only · Активно на Mac</div>
+                </div>
+                <div class="studio-dock">
+                  <div class="swatches">
+                    <span class="swatch" style="background: #1c1c1e"></span>
+                    <span class="swatch swatch-active" style="background: #0a84ff"></span>
+                    <span class="swatch" style="background: #ff3b30"></span>
+                    <span class="swatch" style="background: #34c759"></span>
+                    <span class="swatch" style="background: #ff9500"></span>
+                  </div>
+                  <div style="font-size: 16px; font-weight: 700; color: #334155">Pen · M</div>
+                </div>
+                <div id="s3-phone-cta" class="cta-pill">Продолжить на Mac</div>
+              </div>
+            </div>
+
+            <!-- Flying encrypted packet lane -->
+            <div class="beam-lane">
+              <div id="s3-packet-fwd" class="packet-pill">TLS 1.3 · SHA-256 · L4 ▶</div>
+              <div id="s3-packet-back" class="packet-pill">◀ TLS 1.3 · SHA-256 · L4</div>
+            </div>
+
+            <!-- Right: MacBook Studio Window -->
+            <div id="s3-mac" class="mac-frame">
+              <div class="mac-titlebar">
+                <div class="traffic-lights">
+                  <span class="tl-dot" style="background: #ff5f57"></span>
+                  <span class="tl-dot" style="background: #febc2e"></span>
+                  <span class="tl-dot" style="background: #28c840"></span>
+                </div>
+                <div style="font-size: 18px; font-weight: 700; color: #334155">
+                  Carry-On for macOS — Studio
+                </div>
+                <div id="s3-mac-badge" class="auth-pill auth-readonly">Ожидание…</div>
+              </div>
+              <div class="mac-body">
+                <div class="artboard mac-artboard">
+                  <div class="dot-grid"></div>
+                  <svg class="canvas-svg" viewBox="0 0 800 470" fill="none">
+                    <path
+                      id="s3-mac-stroke1"
+                      d="M 96 330 Q 230 110 380 245 T 660 150"
+                      stroke="#0A84FF"
+                      stroke-width="15"
+                      stroke-linecap="round"
+                      stroke-dasharray="840"
+                      stroke-dashoffset="840"
+                    />
+                    <path
+                      id="s3-mac-stroke2"
+                      d="M 160 385 Q 390 295 530 375 T 710 275"
+                      stroke="#FF3B30"
+                      stroke-width="15"
+                      stroke-linecap="round"
+                      stroke-dasharray="700"
+                      stroke-dashoffset="700"
+                    />
+                  </svg>
+                  <div id="s3-mac-lock" class="lock-banner">Read-Only · Активно на Android</div>
+                </div>
+                <div class="mac-footer">
+                  <div class="studio-dock" style="flex: 1">
+                    <div class="swatches">
+                      <span class="swatch" style="background: #1c1c1e"></span>
+                      <span class="swatch" style="background: #0a84ff"></span>
+                      <span class="swatch swatch-active" style="background: #ff3b30"></span>
+                      <span class="swatch" style="background: #34c759"></span>
+                      <span class="swatch" style="background: #ff9500"></span>
+                      <span class="swatch" style="background: #5856d6"></span>
+                    </div>
+                    <div style="font-size: 18px; font-weight: 700; color: #334155">
+                      4:3 Artboard · L4 Verified
+                    </div>
+                  </div>
+                  <div id="s3-mac-cta" class="cta-pill">Продолжить на Android</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="s3-footer" class="studio-l4-footer">
+            <div class="studio-l4-chip">
+              L4 Single-Writer · В каждый момент право записи только у одного устройства — 0 конфликтов версий
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scene 4 (26s - 33s): Architecture & Formal Security -->
+      <section id="scene-arch" class="clip" data-start="26" data-duration="7" data-track-index="1">
+        <div class="scene arch-wrap">
+          <div id="s4-eyebrow" class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            Архитектура и безопасность
+          </div>
+          <div id="s4-title" class="section-title">Надёжность на уровне протокола и формальных доказательств</div>
+          <div class="pipeline-row">
+            <div id="s4-n1" class="pipe-node">
+              <div class="pipe-num">1</div>
+              <div class="pipe-title">Discovery</div>
+              <div class="pipe-sub">mDNS / NSD в локальной сети за 177–537 ms</div>
+            </div>
+            <div id="s4-n2" class="pipe-node">
+              <div class="pipe-num">2</div>
+              <div class="pipe-title">QR / PIN</div>
+              <div class="pipe-sub">Взаимное подтверждение · Keychain + AndroidKeyStore</div>
+            </div>
+            <div id="s4-n3" class="pipe-node">
+              <div class="pipe-num">3</div>
+              <div class="pipe-title">TLS 1.3</div>
+              <div class="pipe-sub">Взаимный пиннинг сертификатов (rustls)</div>
+            </div>
+            <div id="s4-n4" class="pipe-node">
+              <div class="pipe-num">4</div>
+              <div class="pipe-title">CORE-004</div>
+              <div class="pipe-sub">Двухфазная публикация · SHA-256 до открытия</div>
+            </div>
+            <div id="s4-n5" class="pipe-node">
+              <div class="pipe-num">5</div>
+              <div class="pipe-title">L4 Права</div>
+              <div class="pipe-sub">11/11 Kani + Stateright · защита от split-brain</div>
+            </div>
+          </div>
+          <div id="s4-banner" class="sec-banner">
+            Инвариант §3.8: в состоянии никогда не передаётся исполняемый код — только данные и хеши.
+          </div>
+        </div>
+      </section>
+
+      <!-- Scene 5 (33s - 40s): Real Measured Numbers -->
+      <section id="scene-metrics" class="clip" data-start="33" data-duration="7" data-track-index="1">
+        <div class="scene metrics-wrap">
+          <div id="s5-eyebrow" class="eyebrow">
+            <span class="eyebrow-dot"></span>
+            Реальные замеры на железе
+          </div>
+          <div id="s5-title" class="section-title">Честные метрики: Mac ⇄ Samsung Galaxy A04</div>
+          <div class="metrics-list">
+            <div id="s5-m1" class="metric-row">
+              <div class="metric-head">
+                <div class="metric-val">177 ms</div>
+                <div class="metric-desc">Обнаружение устройств в LAN (порог спецификации — 10 000 ms)</div>
+                <div class="metric-tag metric-tag-phys">OBSERVED · PHYSICAL</div>
+              </div>
+              <div class="bar-track">
+                <div id="s5-b1" class="bar-fill"></div>
+              </div>
+            </div>
+            <div id="s5-m2" class="metric-row">
+              <div class="metric-head">
+                <div class="metric-val">586 ms</div>
+                <div class="metric-desc">Полный 8-этапный цикл L3 + L4 на реальном Galaxy A04</div>
+                <div class="metric-tag">OBSERVED · LOCAL (on-device)</div>
+              </div>
+              <div class="bar-track">
+                <div id="s5-b2" class="bar-fill"></div>
+              </div>
+            </div>
+            <div id="s5-m3" class="metric-row">
+              <div class="metric-head">
+                <div class="metric-val">0.115%</div>
+                <div class="metric-desc">Байт до старта в Kiwix: 45 KB на проводе вместо 27 MB ZIM (0.0007% для 1.86 GB)</div>
+                <div class="metric-tag">OBSERVED · Strategy D</div>
+              </div>
+              <div class="bar-track">
+                <div id="s5-b3" class="bar-fill"></div>
+              </div>
+            </div>
+            <div id="s5-m4" class="metric-row">
+              <div class="metric-head">
+                <div class="metric-val">5 MB / 2 плеча</div>
+                <div class="metric-desc">Кооперативная пауза и продолжение по LAN TLS 1.3 · verify ok: true</div>
+                <div class="metric-tag metric-tag-phys">OBSERVED · PHYSICAL</div>
+              </div>
+              <div class="bar-track">
+                <div id="s5-b4" class="bar-fill"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Scene 6 (40s - 45s): Closing Hero -->
+      <section id="scene-outro" class="clip" data-start="40" data-duration="5" data-track-index="1">
+        <div class="scene outro-wrap">
+          <div id="s6-mark" class="brand-mark">
+            <svg width="62" height="62" viewBox="0 0 64 64" fill="none">
+              <rect x="8" y="14" width="24" height="36" rx="6" stroke="#FFFFFF" stroke-width="4.5" />
+              <rect x="34" y="20" width="22" height="24" rx="5" stroke="#FFFFFF" stroke-width="4.5" />
+              <path d="M24 32H42M37 26L43 32L37 38" stroke="#FFFFFF" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div id="s6-title" class="hero-title">Carry-On</div>
+          <div id="s6-sub" class="hero-sub">
+            Rust Core · C ABI 1.3 · SwiftUI macOS · Jetpack Compose Android
+          </div>
+          <div id="s6-url" class="url-pill">github.com/Ping-2o/carry-on</div>
+          <div id="s6-note" class="outro-note">
+            РКНП 2026 · Открытый прототип (честные метки §2 · §30 на железе — следующий этап)
+          </div>
+        </div>
+      </section>
+
+      <!-- Track 2: Smooth timeline progress bar -->
+      <div id="progress-track" class="clip" data-start="0" data-duration="45" data-track-index="2">
+        <div class="progress-overlay">
+          <div id="progress-bar" class="progress-bar"></div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Ambient orbs & global progress (0 -> 45s)
+      tl.fromTo("#progress-bar", { scaleX: 0 }, { scaleX: 1, duration: 45, ease: "none" }, 0);
+      tl.to("#orb-teal", { x: 140, y: 90, scale: 1.08, duration: 22.5, ease: "sine.inOut" }, 0);
+      tl.to("#orb-teal", { x: 0, y: 0, scale: 1.0, duration: 22.5, ease: "sine.inOut" }, 22.5);
+      tl.to("#orb-blue", { x: -130, y: -80, scale: 1.1, duration: 22.5, ease: "sine.inOut" }, 0);
+      tl.to("#orb-blue", { x: 0, y: 0, scale: 1.0, duration: 22.5, ease: "sine.inOut" }, 22.5);
+
+      // Scene 1: Hook (0.0s -> 6.5s)
+      tl.from("#s1-mark", { scale: 0.72, opacity: 0, y: 32, duration: 0.7, ease: "power3.out" }, 0.25);
+      tl.from("#s1-line1", { y: 42, opacity: 0, duration: 0.75, ease: "power3.out" }, 0.65);
+      tl.from("#s1-line2", { y: 42, opacity: 0, duration: 0.8, ease: "power3.out" }, 1.15);
+      tl.from("#s1-pill", { y: 24, opacity: 0, duration: 0.65, ease: "power3.out" }, 1.75);
+      tl.to("#scene-hook", { opacity: 0, duration: 0.45, ease: "power2.in" }, 6.0);
+
+      // Scene 2: Problem (6.5s -> 13.0s)
+      tl.from("#s2-eyebrow", { y: 24, opacity: 0, duration: 0.5, ease: "power3.out" }, 6.65);
+      tl.from("#s2-title", { y: 34, opacity: 0, duration: 0.65, ease: "power3.out" }, 6.85);
+      tl.from("#s2-c1", { y: 40, opacity: 0, duration: 0.6, ease: "power3.out" }, 7.35);
+      tl.from("#s2-c2", { y: 40, opacity: 0, duration: 0.6, ease: "power3.out" }, 7.6);
+      tl.from("#s2-c3", { y: 40, opacity: 0, duration: 0.6, ease: "power3.out" }, 7.85);
+      tl.from("#s2-banner", { y: 28, opacity: 0, duration: 0.65, ease: "power3.out" }, 8.55);
+      tl.to("#scene-problem", { opacity: 0, duration: 0.45, ease: "power2.in" }, 12.5);
+
+      // Scene 3: Carry-On Studio Live Canvas Showcase (13.0s -> 26.0s)
+      tl.set("#s3-phone-lock", { opacity: 0, y: -14 }, 13.0);
+      tl.set("#s3-mac-lock", { opacity: 0, y: -14 }, 13.0);
+      tl.set("#s3-packet-fwd", { opacity: 0, x: -30, scale: 0.9 }, 13.0);
+      tl.set("#s3-packet-back", { opacity: 0, x: 240, scale: 0.9 }, 13.0);
+
+      tl.from("#s3-top", { y: -24, opacity: 0, duration: 0.55, ease: "power3.out" }, 13.1);
+      tl.from("#s3-phone", { x: -48, opacity: 0, duration: 0.7, ease: "power3.out" }, 13.25);
+      tl.from("#s3-mac", { x: 48, opacity: 0, duration: 0.7, ease: "power3.out" }, 13.35);
+      tl.from("#s3-footer", { y: 20, opacity: 0, duration: 0.55, ease: "power3.out" }, 13.6);
+
+      // Step A: Finger draws blue stroke on Android (13.9s -> 15.9s)
+      tl.to("#s3-phone-stroke1", { strokeDashoffset: 0, duration: 1.9, ease: "power2.inOut" }, 13.9);
+
+      // Step B: Tap "Продолжить на Mac" -> TLS 1.3 packet flies Android -> Mac
+      tl.to("#s3-phone-cta", { scale: 0.94, duration: 0.16, ease: "power2.out" }, 16.05);
+      tl.to("#s3-phone-cta", { scale: 1.0, duration: 0.22, ease: "power2.out" }, 16.21);
+      tl.to("#s3-packet-fwd", { opacity: 1, x: 20, scale: 1.0, duration: 0.25, ease: "power2.out" }, 16.45);
+      tl.to("#s3-packet-fwd", { x: 230, duration: 0.95, ease: "power2.inOut" }, 16.65);
+      tl.to("#s3-packet-fwd", { opacity: 0, scale: 0.9, duration: 0.25, ease: "power2.in" }, 17.55);
+
+      // Step C: Mac receives blue stroke + becomes L4 Writer, Android locks Read-Only
+      tl.to("#s3-mac-stroke1", { strokeDashoffset: 0, duration: 0.55, ease: "power3.out" }, 17.75);
+      tl.to("#s3-phone-lock", { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 17.85);
+      tl.to(
+        "#s3-phone-badge-w",
+        { backgroundColor: "#FEF3C7", color: "#92400E", duration: 0.35, ease: "power2.out" },
+        17.85
+      );
+      tl.to(
+        "#s3-mac-badge",
+        { backgroundColor: "#DCFCE7", color: "#166534", duration: 0.35, ease: "power2.out" },
+        17.85
+      );
+
+      // Step D: Mac draws coral-red second stroke (18.9s -> 20.9s)
+      tl.to("#s3-mac-stroke2", { strokeDashoffset: 0, duration: 1.9, ease: "power2.inOut" }, 18.9);
+
+      // Step E: Click "Продолжить на Android" -> TLS 1.3 packet flies Mac -> Android
+      tl.to("#s3-mac-cta", { scale: 0.94, duration: 0.16, ease: "power2.out" }, 21.1);
+      tl.to("#s3-mac-cta", { scale: 1.0, duration: 0.22, ease: "power2.out" }, 21.26);
+      tl.to("#s3-packet-back", { opacity: 1, x: 210, scale: 1.0, duration: 0.25, ease: "power2.out" }, 21.5);
+      tl.to("#s3-packet-back", { x: -10, duration: 0.95, ease: "power2.inOut" }, 21.7);
+      tl.to("#s3-packet-back", { opacity: 0, scale: 0.9, duration: 0.25, ease: "power2.in" }, 22.6);
+
+      // Step F: Android receives second stroke + regains L4 Writer, Mac locks Read-Only
+      tl.to("#s3-phone-stroke2", { strokeDashoffset: 0, duration: 0.55, ease: "power3.out" }, 22.8);
+      tl.to("#s3-phone-lock", { opacity: 0, y: -14, duration: 0.35, ease: "power2.in" }, 22.8);
+      tl.to("#s3-mac-lock", { opacity: 1, y: 0, duration: 0.45, ease: "power3.out" }, 22.85);
+      tl.to(
+        "#s3-phone-badge-w",
+        { backgroundColor: "#DCFCE7", color: "#166534", duration: 0.35, ease: "power2.out" },
+        22.85
+      );
+      tl.to(
+        "#s3-mac-badge",
+        { backgroundColor: "#FEF3C7", color: "#92400E", duration: 0.35, ease: "power2.out" },
+        22.85
+      );
+      tl.to("#scene-studio", { opacity: 0, duration: 0.45, ease: "power2.in" }, 25.5);
+
+      // Scene 4: Architecture & Security (26.0s -> 33.0s)
+      tl.from("#s4-eyebrow", { y: 24, opacity: 0, duration: 0.5, ease: "power3.out" }, 26.15);
+      tl.from("#s4-title", { y: 34, opacity: 0, duration: 0.65, ease: "power3.out" }, 26.35);
+      tl.from("#s4-n1", { y: 36, opacity: 0, duration: 0.55, ease: "power3.out" }, 26.9);
+      tl.from("#s4-n2", { y: 36, opacity: 0, duration: 0.55, ease: "power3.out" }, 27.12);
+      tl.from("#s4-n3", { y: 36, opacity: 0, duration: 0.55, ease: "power3.out" }, 27.34);
+      tl.from("#s4-n4", { y: 36, opacity: 0, duration: 0.55, ease: "power3.out" }, 27.56);
+      tl.from("#s4-n5", { y: 36, opacity: 0, duration: 0.55, ease: "power3.out" }, 27.78);
+      tl.from("#s4-banner", { y: 24, opacity: 0, duration: 0.6, ease: "power3.out" }, 28.45);
+      tl.to("#scene-arch", { opacity: 0, duration: 0.45, ease: "power2.in" }, 32.5);
+
+      // Scene 5: Real Measured Numbers (33.0s -> 40.0s)
+      tl.from("#s5-eyebrow", { y: 24, opacity: 0, duration: 0.5, ease: "power3.out" }, 33.15);
+      tl.from("#s5-title", { y: 34, opacity: 0, duration: 0.65, ease: "power3.out" }, 33.35);
+      tl.from("#s5-m1", { y: 30, opacity: 0, duration: 0.5, ease: "power3.out" }, 33.85);
+      tl.from("#s5-m2", { y: 30, opacity: 0, duration: 0.5, ease: "power3.out" }, 34.1);
+      tl.from("#s5-m3", { y: 30, opacity: 0, duration: 0.5, ease: "power3.out" }, 34.35);
+      tl.from("#s5-m4", { y: 30, opacity: 0, duration: 0.5, ease: "power3.out" }, 34.6);
+
+      tl.fromTo("#s5-b1", { scaleX: 0 }, { scaleX: 0.96, duration: 0.9, ease: "power3.out" }, 34.15);
+      tl.fromTo("#s5-b2", { scaleX: 0 }, { scaleX: 0.88, duration: 0.9, ease: "power3.out" }, 34.4);
+      tl.fromTo("#s5-b3", { scaleX: 0 }, { scaleX: 0.99, duration: 0.9, ease: "power3.out" }, 34.65);
+      tl.fromTo("#s5-b4", { scaleX: 0 }, { scaleX: 0.92, duration: 0.9, ease: "power3.out" }, 34.9);
+      tl.to("#scene-metrics", { opacity: 0, duration: 0.45, ease: "power2.in" }, 39.5);
+
+      // Scene 6: Closing Hero (40.0s -> 45.0s)
+      tl.from("#s6-mark", { scale: 0.72, opacity: 0, y: 28, duration: 0.7, ease: "power3.out" }, 40.2);
+      tl.from("#s6-title", { y: 34, opacity: 0, duration: 0.7, ease: "power3.out" }, 40.55);
+      tl.from("#s6-sub", { y: 26, opacity: 0, duration: 0.65, ease: "power3.out" }, 40.95);
+      tl.from("#s6-url", { scale: 0.92, y: 24, opacity: 0, duration: 0.65, ease: "power3.out" }, 41.35);
+      tl.from("#s6-note", { opacity: 0, duration: 0.6, ease: "power2.out" }, 41.85);
+
+      window.__timelines["carryon-rknp"] = tl;
+    </script>
+  </body>
+</html>

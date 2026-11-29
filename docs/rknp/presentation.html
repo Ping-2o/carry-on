@@ -1,0 +1,1546 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Carry-On — Кооперативный кроссплатформенный движок продолжения работы (РКНП)</title>
+<style>
+:root {
+  --bg: #F5F5F7;
+  --surface: rgba(255, 255, 255, 0.80);
+  --surface-strong: rgba(255, 255, 255, 0.94);
+  --surface-subtle: rgba(0, 0, 0, 0.035);
+  --border: rgba(0, 0, 0, 0.085);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --text: #1D1D1F;
+  --text-2: #515154;
+  --text-3: #86868B;
+  --teal: #0D9488;
+  --teal-soft: rgba(13, 148, 136, 0.12);
+  --blue: #007AFF;
+  --blue-soft: rgba(0, 122, 255, 0.11);
+  --purple: #6366F1;
+  --purple-soft: rgba(99, 102, 241, 0.12);
+  --green: #16A34A;
+  --green-soft: rgba(22, 163, 74, 0.12);
+  --amber: #D97706;
+  --amber-soft: rgba(217, 119, 6, 0.13);
+  --red: #DC2626;
+  --red-soft: rgba(220, 38, 38, 0.11);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.045);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.075);
+  --shadow-lg: 0 22px 54px rgba(0, 0, 0, 0.11);
+  --glow-a: rgba(13, 148, 136, 0.13);
+  --glow-b: rgba(0, 122, 255, 0.10);
+  --chrome-bg: rgba(246, 246, 248, 0.95);
+  --pill-bg: rgba(255, 255, 255, 0.82);
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-theme="dark"] {
+  --bg: #0A0B0F;
+  --surface: rgba(24, 26, 33, 0.78);
+  --surface-strong: rgba(30, 33, 42, 0.94);
+  --surface-subtle: rgba(255, 255, 255, 0.055);
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --text: #F5F5F7;
+  --text-2: #B0B3BE;
+  --text-3: #868A96;
+  --teal: #14B8A6;
+  --teal-soft: rgba(20, 184, 166, 0.17);
+  --blue: #0A84FF;
+  --blue-soft: rgba(10, 132, 255, 0.17);
+  --purple: #818CF8;
+  --purple-soft: rgba(129, 140, 248, 0.18);
+  --green: #34D399;
+  --green-soft: rgba(52, 211, 153, 0.16);
+  --amber: #FBBF24;
+  --amber-soft: rgba(251, 191, 36, 0.16);
+  --red: #F87171;
+  --red-soft: rgba(248, 113, 113, 0.17);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 26px 64px rgba(0, 0, 0, 0.62);
+  --glow-a: rgba(20, 184, 166, 0.15);
+  --glow-b: rgba(10, 132, 255, 0.14);
+  --chrome-bg: rgba(34, 36, 44, 0.96);
+  --pill-bg: rgba(24, 26, 33, 0.84);
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition: background 0.3s ease, color 0.3s ease;
+}
+
+.ambient {
+  position: fixed; inset: 0; pointer-events: none; z-index: 0;
+  background:
+    radial-gradient(ellipse 56% 52% at 14% 16%, var(--glow-a), transparent 70%),
+    radial-gradient(ellipse 52% 48% at 86% 84%, var(--glow-b), transparent 70%);
+}
+
+.deck { position: relative; z-index: 1; width: 100vw; height: 100vh; }
+
+.slide {
+  position: absolute; inset: 0;
+  padding: clamp(22px, 3.2vh, 38px) clamp(26px, 4vw, 60px) clamp(52px, 6.8vh, 66px);
+  display: flex; flex-direction: column; justify-content: center;
+  opacity: 0; pointer-events: none;
+  transform: translateY(14px) scale(0.992);
+  transition: opacity 0.36s cubic-bezier(0.22, 1, 0.36, 1), transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.slide.active { opacity: 1; pointer-events: auto; transform: none; }
+
+.inner {
+  width: 100%; max-width: 1280px; height: 100%; margin: 0 auto;
+  display: flex; flex-direction: column; justify-content: center;
+  gap: clamp(12px, 1.8vh, 22px); min-height: 0;
+}
+
+/* Typography */
+.eyebrow {
+  display: inline-flex; align-items: center; gap: 8px;
+  font-size: clamp(11px, 1.05vw, 13px); font-weight: 600;
+  letter-spacing: 0.08em; text-transform: uppercase;
+  color: var(--teal);
+}
+.eyebrow .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: linear-gradient(135deg, var(--teal), var(--blue));
+}
+
+h1 {
+  font-size: clamp(36px, 4.6vw, 60px); font-weight: 700;
+  letter-spacing: -0.035em; line-height: 1.06; color: var(--text);
+}
+h2 {
+  font-size: clamp(24px, 2.8vw, 38px); font-weight: 700;
+  letter-spacing: -0.03em; line-height: 1.12; color: var(--text);
+}
+h3 {
+  font-size: clamp(14.5px, 1.3vw, 17.5px); font-weight: 650;
+  letter-spacing: -0.015em; line-height: 1.25; color: var(--text);
+}
+.lead {
+  font-size: clamp(14px, 1.35vw, 18px); line-height: 1.45;
+  color: var(--text-2); max-width: 820px;
+}
+.small { font-size: clamp(11.5px, 0.95vw, 13px); line-height: 1.42; color: var(--text-2); }
+.muted { color: var(--text-3); }
+.mono { font-family: var(--font-mono); font-size: 0.92em; }
+.num { font-variant-numeric: tabular-nums; }
+.grad {
+  background: linear-gradient(125deg, var(--teal) 0%, var(--blue) 100%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+/* Header block for content slides */
+.slide-head { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.slide-head-row { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; }
+
+/* Glass Cards */
+.card {
+  background: var(--surface);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: clamp(14px, 1.7vh, 20px) clamp(16px, 1.6vw, 22px);
+  box-shadow: var(--shadow-sm);
+}
+.card-accent { border-color: rgba(13, 148, 136, 0.34); background: linear-gradient(135deg, var(--teal-soft), var(--surface) 60%); }
+.card-blue { border-color: rgba(0, 122, 255, 0.30); background: linear-gradient(135deg, var(--blue-soft), var(--surface) 60%); }
+.card-subtle { background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px; }
+
+/* Grids */
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(12px, 1.6vw, 20px); }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(12px, 1.5vw, 18px); }
+.grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(10px, 1.3vw, 16px); }
+.grid-asymmetric { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: clamp(14px, 1.8vw, 22px); align-items: stretch; }
+
+/* Badges */
+.badge {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px;
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 650;
+  letter-spacing: 0.03em; white-space: nowrap;
+  border: 1px solid transparent;
+}
+.b-proved { background: var(--green-soft); color: var(--green); border-color: rgba(22, 163, 74, 0.28); }
+.b-physical { background: var(--teal-soft); color: var(--teal); border-color: rgba(13, 148, 136, 0.30); }
+.b-local { background: var(--blue-soft); color: var(--blue); border-color: rgba(0, 122, 255, 0.28); }
+.b-model { background: var(--purple-soft); color: var(--purple); border-color: rgba(99, 102, 241, 0.30); }
+.b-target { background: var(--amber-soft); color: var(--amber); border-color: rgba(217, 119, 6, 0.30); }
+.b-unsupported { background: var(--red-soft); color: var(--red); border-color: rgba(220, 38, 38, 0.28); }
+.b-neutral { background: var(--surface-subtle); color: var(--text-2); border-color: var(--border); }
+
+.pill-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Device mockups */
+.mac-frame {
+  border-radius: 13px; overflow: hidden;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-strong);
+  box-shadow: var(--shadow-md);
+  display: flex; flex-direction: column;
+}
+.mac-bar {
+  height: 24px; padding: 0 10px;
+  background: var(--chrome-bg);
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+}
+.mac-dot { width: 8px; height: 8px; border-radius: 50%; }
+.mac-dot.r { background: #FF5F57; }
+.mac-dot.y { background: #FEBC2E; }
+.mac-dot.g { background: #28C840; }
+.mac-title { margin-left: 6px; font-size: 10.5px; font-weight: 500; color: var(--text-3); }
+.mac-body { position: relative; overflow: hidden; background: var(--bg); line-height: 0; }
+.mac-body img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+
+.phone-frame {
+  border-radius: 22px; padding: 6px;
+  background: linear-gradient(145deg, #2C2C32, #141418);
+  box-shadow: var(--shadow-md);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  display: flex; flex-direction: column; position: relative;
+}
+.phone-screen {
+  border-radius: 16px; overflow: hidden; position: relative;
+  background: #000; line-height: 0; height: 100%;
+}
+.phone-screen img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.phone-cam {
+  position: absolute; top: 8px; left: 50%; transform: translateX(-50%);
+  width: 7px; height: 7px; border-radius: 50%; background: #0E0E12;
+  border: 1px solid rgba(255, 255, 255, 0.15); z-index: 2;
+}
+
+/* Title slide hero */
+.hero-grid {
+  display: grid; grid-template-columns: 1.05fr 1fr; gap: clamp(20px, 3vw, 44px);
+  align-items: center; min-height: 0;
+}
+.hero-visual {
+  position: relative; display: flex; align-items: flex-end; justify-content: center;
+  padding: 8px 0 8px 8px;
+}
+.hero-mac { width: 86%; max-height: 360px; }
+.hero-mac .mac-body { aspect-ratio: 16 / 10; }
+.hero-phone {
+  width: 28%; min-width: 118px; max-width: 158px;
+  margin-left: -13%; margin-bottom: -10px; z-index: 2;
+}
+.hero-phone .phone-screen { aspect-ratio: 9 / 19; }
+
+/* Icon box */
+.icon-box {
+  width: 38px; height: 38px; border-radius: 11px;
+  display: inline-flex; align-items: center; justify-content: center;
+  margin-bottom: 10px; flex-shrink: 0;
+}
+.icon-box svg { width: 20px; height: 20px; }
+
+/* Lists */
+.clean-list { list-style: none; display: flex; flex-direction: column; gap: 7px; }
+.clean-list li {
+  display: flex; align-items: flex-start; gap: 8px;
+  font-size: clamp(12px, 1.05vw, 14px); line-height: 1.4; color: var(--text-2);
+}
+.clean-list li::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--teal); margin-top: 7px; flex-shrink: 0;
+}
+
+/* Architecture stack */
+.layer-stack { display: flex; flex-direction: column; gap: 8px; }
+.layer-row {
+  display: grid; grid-template-columns: 175px 1fr auto; gap: 14px; align-items: center;
+  padding: 11px 16px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--border);
+  backdrop-filter: blur(18px);
+}
+.layer-tag {
+  font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+  letter-spacing: 0.04em; text-transform: uppercase;
+}
+.layer-arrow { text-align: center; font-size: 11px; color: var(--text-3); line-height: 1; }
+
+/* Interactive Studio Flow */
+.flow-strip {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+}
+.flow-step {
+  padding: 10px 12px; border-radius: 13px; border: 1px solid var(--border);
+  background: var(--surface); cursor: pointer; text-align: left;
+  transition: border-color 0.2s, transform 0.2s, background 0.2s;
+  font-family: inherit; color: inherit;
+}
+.flow-step:hover { transform: translateY(-2px); border-color: var(--teal); }
+.flow-step.is-active { border-color: var(--teal); background: var(--teal-soft); }
+.flow-step .step-n { font-family: var(--font-mono); font-size: 10px; font-weight: 700; color: var(--teal); }
+.flow-step .step-t { font-size: 12.5px; font-weight: 650; margin-top: 2px; }
+.flow-step .step-d { font-size: 11px; color: var(--text-2); margin-top: 2px; line-height: 1.3; }
+
+/* Tables */
+.tbl-wrap {
+  background: var(--surface); backdrop-filter: blur(20px);
+  border: 1px solid var(--border); border-radius: 16px; overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+table { width: 100%; border-collapse: collapse; font-size: clamp(11.5px, 1vw, 13.5px); }
+th, td { padding: clamp(8px, 1.15vh, 12px) 12px; text-align: left; border-bottom: 1px solid var(--border); }
+th { font-size: 11.5px; font-weight: 650; color: var(--text-2); background: var(--surface-subtle); }
+tr:last-child td { border-bottom: none; }
+td.center, th.center { text-align: center; }
+.col-hi { background: var(--teal-soft); font-weight: 600; color: var(--text); }
+th.col-hi { color: var(--teal); }
+.ok { color: var(--green); font-weight: 700; }
+.no { color: var(--text-3); }
+.part { color: var(--amber); font-weight: 600; }
+
+/* KPI & Charts */
+.kpi-val {
+  font-size: clamp(24px, 2.5vw, 34px); font-weight: 750;
+  letter-spacing: -0.03em; line-height: 1.05; font-variant-numeric: tabular-nums;
+}
+.bar-track {
+  height: 10px; border-radius: 999px; background: var(--surface-subtle);
+  overflow: hidden; border: 1px solid var(--border);
+}
+.bar-fill { height: 100%; border-radius: 999px; transition: width 0.6s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Floating Navigation Pill & Progress */
+.progress-track {
+  position: fixed; left: 0; right: 0; bottom: 0; height: 3px;
+  background: var(--border); z-index: 40;
+}
+.progress-bar {
+  height: 100%; width: 8.33%;
+  background: linear-gradient(90deg, var(--teal), var(--blue));
+  transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-pill {
+  position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+  z-index: 45; display: flex; align-items: center; gap: 4px;
+  padding: 5px 8px; border-radius: 999px;
+  background: var(--pill-bg);
+  backdrop-filter: blur(22px); -webkit-backdrop-filter: blur(22px);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md);
+  opacity: 0.42; transition: opacity 0.25s ease, transform 0.25s ease;
+}
+.nav-pill:hover, .nav-pill.awake { opacity: 1; }
+.nav-btn {
+  appearance: none; border: none; background: transparent; color: var(--text);
+  height: 28px; min-width: 28px; padding: 0 8px; border-radius: 999px;
+  font-family: var(--font-sans); font-size: 12px; font-weight: 550;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  cursor: pointer; transition: background 0.16s, color 0.16s;
+}
+.nav-btn:hover { background: var(--surface-subtle); }
+.nav-btn.on { background: var(--teal-soft); color: var(--teal); }
+.nav-sep { width: 1px; height: 15px; background: var(--border-strong); margin: 0 3px; }
+.nav-counter {
+  font-family: var(--font-mono); font-size: 11.5px; font-weight: 600;
+  color: var(--text-2); padding: 0 8px; font-variant-numeric: tabular-nums;
+}
+
+/* Speaker Notes Drawer */
+.notes-drawer {
+  position: fixed; left: 50%; bottom: 56px; transform: translateX(-50%) translateY(18px);
+  width: min(860px, calc(100vw - 32px)); max-height: 26vh; overflow-y: auto;
+  padding: 14px 20px; border-radius: 16px; z-index: 42;
+  background: var(--surface-strong);
+  backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg);
+  opacity: 0; pointer-events: none; transition: opacity 0.22s ease, transform 0.24s ease;
+}
+.notes-drawer.open { opacity: 1; pointer-events: auto; transform: translateX(-50%) translateY(0); }
+.notes-label {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  letter-spacing: 0.07em; text-transform: uppercase; color: var(--teal); margin-bottom: 5px;
+}
+.notes-text { font-size: 13.5px; line-height: 1.5; color: var(--text); }
+
+/* Slide Overview Grid */
+.overview {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(12, 13, 18, 0.72);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  padding: 28px 36px; display: none; flex-direction: column; gap: 16px;
+  overflow-y: auto;
+}
+.overview.open { display: flex; }
+.overview-head { display: flex; justify-content: space-between; align-items: center; color: #F5F5F7; }
+.overview-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px;
+}
+.ov-card {
+  background: var(--surface-strong); color: var(--text);
+  border: 1px solid var(--border-strong); border-radius: 14px;
+  padding: 14px 16px; cursor: pointer; text-align: left; font-family: inherit;
+  transition: transform 0.16s, border-color 0.16s;
+}
+.ov-card:hover { transform: translateY(-2px); border-color: var(--teal); }
+.ov-card.current { border-color: var(--teal); box-shadow: 0 0 0 2px var(--teal-soft); }
+.ov-num { font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--teal); }
+.ov-title { font-size: 13.5px; font-weight: 650; margin-top: 4px; line-height: 1.3; }
+.ov-sub { font-size: 11.5px; color: var(--text-2); margin-top: 4px; line-height: 1.35; }
+
+/* Print to 16:9 PDF */
+@media print {
+  @page { size: 13.333in 7.5in landscape; margin: 0; }
+  html, body { overflow: visible !important; height: auto !important; background: #F5F5F7 !important; }
+  .nav-pill, .progress-track, .notes-drawer, .overview { display: none !important; }
+  .ambient { display: none !important; }
+  .deck { height: auto !important; }
+  .slide {
+    position: relative !important; opacity: 1 !important; transform: none !important;
+    pointer-events: auto !important; width: 13.333in !important; height: 7.5in !important;
+    page-break-after: always; break-after: page; overflow: hidden;
+    background: #F5F5F7 !important; padding: 32px 48px !important;
+  }
+  .slide:last-child { page-break-after: auto; break-after: auto; }
+}
+</style>
+</head>
+<body>
+<div class="ambient" aria-hidden="true"></div>
+
+<main class="deck" id="deck">
+
+<!-- SLIDE 1: TITLE -->
+<section class="slide active" data-title="Carry-On — Титульный слайд" data-notes="Приветствие жюри РКНП. Представляю проект Carry-On — кооперативный кроссплатформенный движок продолжения работы. Идея простая: начать задачу на телефоне Android и продолжить ровно с того же места на Mac в одно касание — без облака, без потери несохранённых правок и с криптографической проверкой каждого байта. Справа — реальные скриншоты наших нативных приложений для macOS и Android.">
+  <div class="inner">
+    <div class="hero-grid">
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div class="eyebrow"><span class="dot"></span>Республиканский конкурс научных проектов</div>
+        <h1>Carry-On<br><span class="grad" style="font-size:0.62em;font-weight:700;letter-spacing:-0.025em;">Начни на телефоне. Продолжи на Mac. В одно касание.</span></h1>
+        <p class="lead">Кооперативный кроссплатформенный движок продолжения работы: переносит типизированное состояние сессии, несохранённые правки и право записи между macOS и Android по локальной сети.</p>
+        <div class="pill-row">
+          <span class="badge b-physical">Rust Core</span>
+          <span class="badge b-local">C ABI 1.3</span>
+          <span class="badge b-neutral">SwiftUI macOS</span>
+          <span class="badge b-neutral">Jetpack Compose Android</span>
+          <span class="badge b-proved">TLS 1.3 mTLS</span>
+        </div>
+        <div class="small muted" style="display:flex;gap:14px;flex-wrap:wrap;margin-top:4px;">
+          <span><kbd class="mono">←</kbd> <kbd class="mono">→</kbd> навигация</span>
+          <span><kbd class="mono">T</kbd> тема</span>
+          <span><kbd class="mono">N</kbd> заметки</span>
+          <span><kbd class="mono">G</kbd> обзор</span>
+          <span><kbd class="mono">F</kbd> полный экран</span>
+        </div>
+      </div>
+
+      <div class="hero-visual">
+        <div class="mac-frame hero-mac">
+          <div class="mac-bar">
+            <span class="mac-dot r"></span><span class="mac-dot y"></span><span class="mac-dot g"></span>
+            <span class="mac-title">Carry-On · macOS (SwiftUI)</span>
+          </div>
+          <div class="mac-body">
+            <img data-light="../screenshots/macos/home-light.png" data-dark="../screenshots/macos/home-dark.png" src="../screenshots/macos/home-light.png" alt="Carry-On macOS Home">
+          </div>
+        </div>
+        <div class="phone-frame hero-phone">
+          <div class="phone-screen">
+            <div class="phone-cam"></div>
+            <img data-light="../screenshots/android/home-light.png" data-dark="../screenshots/android/home-dark.png" src="../screenshots/android/home-light.png" alt="Carry-On Android Home">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 2: PROBLEM -->
+<section class="slide" data-title="Проблема переключения между устройствами" data-notes="Почему сегодня так неудобно перейти с телефона на компьютер прямо в середине работы? Есть три класса существующих решений, и у каждого фундаментальный изъян: Apple Handoff работает только внутри одной экосистемы; облако и мессенджеры требуют интернет, теряют несохранённый буфер, курсор и создают конфликтующие копии; а миграция процессов уровня CRIU требует одинаковое ядро ОС и архитектуру процессора. Между macOS (ARM/x86) и Android перенести живую работу нормально сегодня просто нечем.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>02 · Проблема</div>
+      <h2>Почему неудобно переключаться между устройствами?</h2>
+      <p class="lead">У пользователя в руках телефон на Android и ноутбук на macOS — но перенести <strong>живую незавершённую работу</strong> между ними сегодня почти невозможно.</p>
+    </div>
+
+    <div class="grid-3">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="icon-box" style="background:var(--amber-soft);color:var(--amber);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        </div>
+        <h3>Apple Handoff</h3>
+        <span class="badge b-target" style="align-self:flex-start;">Закрытая экосистема</span>
+        <ul class="clean-list">
+          <li>Работает только между устройствами Apple и одним Apple ID.</li>
+          <li>Полностью закрытый протокол — недоступен для Android, Linux и открытых приложений.</li>
+          <li>Нельзя интегрировать в произвольный кроссплатформенный стек.</li>
+        </ul>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="icon-box" style="background:var(--blue-soft);color:var(--blue);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+        </div>
+        <h3>Облако и мессенджеры</h3>
+        <span class="badge b-local" style="align-self:flex-start;">Только сохранённый файл</span>
+        <ul class="clean-list">
+          <li>Требуют интернет и сторонний сервер даже когда устройства лежат рядом.</li>
+          <li>Теряют <strong>несохранённый буфер</strong>, курсор, выделение, масштаб и инструмент.</li>
+          <li>При редактировании на двух устройствах плодят конфликтные копии (last-write-wins).</li>
+        </ul>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="icon-box" style="background:var(--red-soft);color:var(--red);">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/></svg>
+        </div>
+        <h3>Миграция процессов (CRIU / VM)</h3>
+        <span class="badge b-unsupported" style="align-self:flex-start;">Жёсткая привязка к ОС</span>
+        <ul class="clean-list">
+          <li>Переносит непрозрачный дамп памяти и исполняемый код процесса.</li>
+          <li>Требует идентичное ядро ОС и совместимую архитектуру CPU.</li>
+          <li>Невозможна между macOS и Android и небезопасна с точки зрения RCE.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card card-accent" style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+      <div>
+        <strong style="font-size:15px;">Ключевой разрыв:</strong>
+        <span class="small" style="color:var(--text);margin-left:6px;">Нужен открытый локальный протокол, который переносит <strong>живое состояние приложения</strong> между разными ОС без облака, без конфликтов записи и без передачи исполняемого кода.</span>
+      </div>
+      <span class="badge b-physical">macOS ⇄ Android</span>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 3: SOLUTION -->
+<section class="slide" data-title="Решение — архитектура Carry-On" data-notes="Наш ответ — Carry-On. Мы сознательно отказываемся от переноса памяти процесса. Вместо этого Carry-On выполняет типизированное продолжение состояния: приложение отдаёт структурированные данные через скомпилированный адаптер, а движок в Rust гарантирует целостность, шифрование и единственного писателя. Архитектура строго разделена на 4 слоя, связанные стабильным C ABI 1.3 с защитой от паник ffi_guard. Главный принцип безопасности §3.8: ни одна строчка исполняемого кода никогда не передаётся в состоянии — только данные и криптографические хеши.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>03 · Решение</div>
+      <h2>Не перенос процесса, а <span class="grad">типизированное продолжение</span></h2>
+      <p class="lead">Одно ядро на Rust, один стабильный C ABI 1.3 и нативные клиенты + SDK для macOS и Android. Граница адаптеров жёстко изолирована от ядра (§7.4).</p>
+    </div>
+
+    <div class="layer-stack">
+      <div class="layer-row">
+        <div>
+          <div class="layer-tag" style="color:var(--blue);">Слой 4 · UI и SDK</div>
+          <div class="small muted">Нативные оболочки</div>
+        </div>
+        <div class="small" style="color:var(--text);"><strong>Carry-On macOS</strong> (SwiftUI) · <strong>Carry-On Android</strong> (Jetpack Compose, Material 3) · <strong>Swift Package</strong> (<span class="mono">sdk/swift</span>) · <strong>Kotlin AAR</strong> (<span class="mono">carryon-kit</span>)</div>
+        <span class="badge b-local">IMPLEMENTED</span>
+      </div>
+      <div class="layer-arrow">▼ вызывают только стабильный бинарный интерфейс</div>
+      <div class="layer-row">
+        <div>
+          <div class="layer-tag" style="color:var(--purple);">Слой 3 · C ABI 1.3</div>
+          <div class="small muted"><span class="mono">carryon-ffi</span></div>
+        </div>
+        <div class="small" style="color:var(--text);">Единый заголовок <span class="mono">include/carryon.h</span> (append-only). Каждый <span class="mono">extern "C"</span> защищён <span class="mono">ffi_guard!</span> (<span class="mono">catch_unwind</span>) — паника никогда не пересекает FFI (§8.1).</div>
+        <span class="badge b-proved">NO-PANIC FFI</span>
+      </div>
+      <div class="layer-arrow">▼ скомпилированная фабрика адаптеров (данные, не код)</div>
+      <div class="layer-row">
+        <div>
+          <div class="layer-tag" style="color:var(--amber);">Слой 2 · Адаптеры</div>
+          <div class="small muted"><span class="mono">carryon-adapter-*</span></div>
+        </div>
+        <div class="small" style="color:var(--text);">Типизированный контракт без зависимости от ядра: <strong>File / Launcher</strong> (L0–L1), <strong>Editor / Studio</strong> (L3–L4), <strong>Kiwix ZIM</strong>, <strong>PhotoCraft</strong>, <strong>Unsupported</strong> (честный отказ).</div>
+        <span class="badge b-physical">§7.4 ISOLATED</span>
+      </div>
+      <div class="layer-arrow">▼ байты → хеширование, проверка и публикация в ядре</div>
+      <div class="layer-row card-accent">
+        <div>
+          <div class="layer-tag" style="color:var(--teal);">Слой 1 · Rust Core + Net</div>
+          <div class="small muted"><span class="mono">carryon-core</span> · <span class="mono">carryon-net</span></div>
+        </div>
+        <div class="small" style="color:var(--text);">Контент-адресуемое хранилище (SHA-256), Two-Phase Publish (<strong>CORE-004</strong>), журнал с хеш-цепочкой, L4 Authority Transfer (эпохи), бюджет передачи (§6.8), TLS 1.3 mTLS + mDNS/NSD.</div>
+        <span class="badge b-proved">CORE-004</span>
+      </div>
+    </div>
+
+    <div class="card card-blue" style="display:flex;align-items:center;gap:14px;">
+      <div style="font-size:22px;line-height:1;">🛡️</div>
+      <div class="small" style="color:var(--text);">
+        <strong>Инвариант безопасности §3.8 (No RCE-from-state):</strong> «Ни одна строчка исполняемого кода никогда не передаётся в состоянии — в манифестах и по сети идут только идентификаторы скомпилированных адаптеров, данные и криптографические хеши SHA-256».
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 4: STUDIO WOW-EFFECT -->
+<section class="slide" data-title="Вау-эффект: Carry-On Studio (Mac ⇄ Android)" data-notes="Вот главный сценарий, который мы покажем вживую в конце защиты — Carry-On Studio (адаптер org.carryon.studio.v1). Пользователь рисует на Android. Одним нажатием сессия улетает на Mac: холст, слои, штрихи и активный инструмент открываются мгновенно, а телефон автоматически переходит в режим Read-Only L4 — второй писатель невозможен. Дорисовываем на Mac — и в один клик возвращаем право записи обратно на телефон. Нажмите на любой шаг сверху, чтобы посмотреть состояние флага may_mutate. Ниже — реальные интерфейсы наших нативных приложений.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="slide-head-row">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>04 · Живой сценарий · org.carryon.studio.v1</div>
+          <h2>Carry-On Studio: живой холст <span class="grad">Mac ⇄ Android</span> в 1 клик</h2>
+        </div>
+        <span class="badge b-physical">L4 · SINGLE WRITER</span>
+      </div>
+    </div>
+
+    <div class="flow-strip" role="group" aria-label="Шаги передачи Carry-On Studio">
+      <button class="flow-step is-active" data-studio-step="1" data-detail="<strong>Шаг 1 (Android активен):</strong> Epoch 1 · Android <span class='mono' style='color:var(--green)'>may_mutate = true</span> · штрихи и выбранная кисть пишутся в локальную сессию.">
+        <div class="step-n">ШАГ 01</div>
+        <div class="step-t">Android рисует</div>
+        <div class="step-d">Активный писатель · штрихи в памяти</div>
+      </button>
+      <button class="flow-step" data-studio-step="2" data-detail="<strong>Шаг 2 (1 клик «Передать»):</strong> Запечатывается cut (SHA-256) и по локальному TLS 1.3 передаётся на Mac.">
+        <div class="step-n">ШАГ 02</div>
+        <div class="step-t">1 клик → передача</div>
+        <div class="step-d">Cut + SHA-256 по локальному mTLS</div>
+      </button>
+      <button class="flow-step" data-studio-step="3" data-detail="<strong>Шаг 3 (Мгновенно на Mac):</strong> Two-Phase Publish проверяет хеш и открывает холст с тем же инструментом. Epoch 2 · Mac <span class='mono' style='color:var(--green)'>may_mutate = true</span>.">
+        <div class="step-n">ШАГ 03</div>
+        <div class="step-t">Мгновенно на Mac</div>
+        <div class="step-d">Тот же холст, слои и инструмент</div>
+      </button>
+      <button class="flow-step" data-studio-step="4" data-detail="<strong>Шаг 4 (Блокировка источника):</strong> Android фиксирует квитанцию передачи и переходит в <strong>🔒 Read-Only L4</strong> (<span class='mono' style='color:var(--amber)'>may_mutate = false</span>). Конфликт исключён.">
+        <div class="step-n">ШАГ 04</div>
+        <div class="step-t">🔒 Read-Only L4</div>
+        <div class="step-d">Android заблокирован от записи</div>
+      </button>
+      <button class="flow-step" data-studio-step="5" data-detail="<strong>Шаг 5 (Обратный перенос):</strong> Mac дорисовывает детали и в 1 клик возвращает авторитет Android (Epoch 3) — Mac становится Read-Only.">
+        <div class="step-n">ШАГ 05</div>
+        <div class="step-t">1 клик обратно ⇄</div>
+        <div class="step-d">Mac дорисовал и вернул владение</div>
+      </button>
+    </div>
+
+    <div class="card-subtle small" id="studioStatus" style="color:var(--text);">
+      <strong>Шаг 1 (Android активен):</strong> Epoch 1 · Android <span class="mono" style="color:var(--green)">may_mutate = true</span> · штрихи и выбранная кисть пишутся в локальную сессию. <span class="muted">(Кликните любой шаг выше)</span>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.35fr 0.65fr;gap:18px;align-items:center;min-height:0;flex:1;">
+      <div class="card" style="padding:12px;height:100%;display:flex;flex-direction:column;gap:8px;min-height:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="small" style="font-weight:650;color:var(--text);">Carry-On · macOS (SwiftUI Production UI)</span>
+          <span class="badge b-proved">Active Writer · may_mutate = true</span>
+        </div>
+        <div class="mac-frame" style="flex:1;min-height:0;">
+          <div class="mac-bar"><span class="mac-dot r"></span><span class="mac-dot y"></span><span class="mac-dot g"></span><span class="mac-title">Carry-On — macOS</span></div>
+          <div class="mac-body" style="flex:1;min-height:0;">
+            <img data-light="../screenshots/macos/home-light.png" data-dark="../screenshots/macos/home-dark.png" src="../screenshots/macos/home-light.png" alt="Carry-On macOS Production UI" style="max-height:245px;">
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="padding:12px;height:100%;display:flex;flex-direction:column;gap:8px;align-items:center;min-height:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;width:100%;">
+          <span class="small" style="font-weight:650;color:var(--text);">Android (Compose)</span>
+          <span class="badge b-target">🔒 Read-Only L4</span>
+        </div>
+        <div class="phone-frame" style="width:142px;flex:1;min-height:0;max-height:262px;">
+          <div class="phone-screen">
+            <div class="phone-cam"></div>
+            <img data-light="../screenshots/android/home-light.png" data-dark="../screenshots/android/home-dark.png" src="../screenshots/android/home-light.png" alt="Carry-On Android Production UI">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 5: LEVELS L0->L4 & REAL APPS -->
+<section class="slide" data-title="Уровни продолжения L0 → L4 и реальные приложения" data-notes="Carry-On не требует переписывать весь мир сразу — предусмотрена лестница уровней от L0 до L4. На базовом уровне L0/L1 любой файл проверяется по SHA-256 и открывается в реальном приложении (мы физически передали PNG 500 KB с Mac на Galaxy A04 и открыли в Samsung Gallery). На уровне L3 переносится структурированная сессия: например, в Kiwix-ридере переносится статья и точная позиция скролла — на скриншоте реальный A04. На уровне L4 добавляется передача права записи: Carry-On Studio и десктопный графический редактор PhotoCraft (локально между двумя живыми экземплярами на одном Mac).">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>05 · Лестница возможностей · L0 → L4</div>
+      <h2>От любого файла до <span class="grad">единого писателя</span> в реальных приложениях</h2>
+    </div>
+
+    <div class="grid-3" style="flex:1;min-height:0;align-items:stretch;">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="mono" style="font-weight:750;font-size:15px;color:var(--blue);">L0 / L1</span>
+          <span class="badge b-physical">OBSERVED · PHYSICAL</span>
+        </div>
+        <h3>Любой файл и активация</h3>
+        <p class="small">Универсальный уровень без адаптера приложения: передача байтов с проверкой <span class="mono">CORE-004</span> и запуск системного обработчика (<span class="mono">ACTION_VIEW</span>).</p>
+        <div class="card-subtle" style="margin-top:auto;">
+          <div class="small" style="font-weight:650;color:var(--text);">Проверено Mac → Galaxy A04</div>
+          <div class="small">500 KB PNG проверен побайтово (SHA-256) и открыт в <strong>Samsung Gallery</strong> по локальному TLS 1.3.</div>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;min-height:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="mono" style="font-weight:750;font-size:15px;color:var(--teal);">L3</span>
+          <span class="badge b-physical">OBSERVED · PHYSICAL</span>
+        </div>
+        <h3>Структурированная сессия · Kiwix</h3>
+        <p class="small">Статья + точная позиция скролла + метаданные; сам архив ZIM (27 MB) не копируется — по сети идёт только <strong>45 522 B</strong>.</p>
+        <div style="flex:1;min-height:0;display:flex;justify-content:center;align-items:center;margin-top:2px;">
+          <div class="phone-frame" style="width:128px;height:100%;max-height:224px;">
+            <div class="phone-screen">
+              <div class="phone-cam"></div>
+              <img src="../evidence/20261108-kiwix-companion/a04-receive-restored-position.png" alt="Kiwix на Galaxy A04 — восстановленная позиция чтения">
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;min-height:0;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="mono" style="font-weight:750;font-size:15px;color:var(--purple);">L4</span>
+          <span class="badge b-local">LOCAL · PhotoCraft</span>
+        </div>
+        <h3>Один писатель · Studio + PhotoCraft</h3>
+        <p class="small">Carry-On Studio (Mac ⇄ A04) + десктопный <strong>PhotoCraft</strong>: живая сессия (2048×1536, 51 объект, инструмент, зум, слои) перенесена в живой экземпляр B (2 окна на 1 Mac).</p>
+        <div class="mac-frame" style="flex:1;min-height:0;max-height:218px;margin-top:2px;">
+          <div class="mac-bar"><span class="mac-dot r"></span><span class="mac-dot y"></span><span class="mac-dot g"></span><span class="mac-title">PhotoCraft · после restore (LOCAL)</span></div>
+          <div class="mac-body" style="flex:1;min-height:0;">
+            <img src="../evidence/20261108-photocraft-ux-local/ux-after-restore.png" alt="PhotoCraft после восстановления живой сессии">
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 6: 5-STEP TRANSFER ARCHITECTURE (SVG) -->
+<section class="slide" data-title="Архитектура передачи за 5 шагов" data-notes="Вот полный путь передачи сессии из 5 шагов. Первый шаг — Zero-config Discovery через mDNS на macOS и платформенный NSD на Android с минимальными метаданными NET-003 (никаких имён пользователей или ключей в эфире). Второй — одноразовый QR/PIN Pairing с взаимным кодом проверки и сохранением ключей в Keychain и AndroidKeyStore. Третий — взаимный TLS 1.3 mTLS с жёстким пиннингом сертификатов. Четвёртый — Two-Phase Publish: байты сначала пишутся в staging, проверяется SHA-256 всего объекта, и только потом объект публикуется атомарно. Пятый — передача L4-авторитета через смену эпохи и флаг may_mutate.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>06 · Протокол передачи · 5 шагов</div>
+      <h2>Как сессия безопасно проходит путь от устройства к устройству</h2>
+    </div>
+
+    <div class="card" style="padding:16px 18px;">
+      <svg viewBox="0 0 1160 225" width="100%" style="display:block;height:auto;max-height:225px;" role="img" aria-label="Схема 5 шагов передачи Carry-On">
+        <defs>
+          <linearGradient id="pipeGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#0D9488"/>
+            <stop offset="50%" stop-color="#007AFF"/>
+            <stop offset="100%" stop-color="#6366F1"/>
+          </linearGradient>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,1 L9,5 L0,9 z" fill="#0D9488"/>
+          </marker>
+        </defs>
+
+        <!-- Connecting line -->
+        <line x1="115" y1="54" x2="1045" y2="54" stroke="url(#pipeGrad)" stroke-width="3" stroke-dasharray="6 5" opacity="0.55"/>
+
+        <!-- Step 1 -->
+        <g transform="translate(10, 14)">
+          <rect x="0" y="0" width="208" height="196" rx="16" fill="var(--surface-strong)" stroke="var(--border-strong)" stroke-width="1.2"/>
+          <circle cx="34" cy="36" r="18" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.5"/>
+          <text x="34" y="41" text-anchor="middle" font-size="13" font-weight="700" fill="var(--teal)" font-family="ui-monospace, monospace">01</text>
+          <text x="62" y="34" font-size="13.5" font-weight="700" fill="var(--text)">Discovery</text>
+          <text x="62" y="50" font-size="11" fill="var(--text-3)">mDNS / Android NSD</text>
+          <line x1="16" y1="68" x2="192" y2="68" stroke="var(--border)" stroke-width="1"/>
+          <text x="16" y="92" font-size="12" fill="var(--text-2)">Поиск в локальной сети</text>
+          <text x="16" y="111" font-size="12" fill="var(--text-2)">без ввода IP-адреса.</text>
+          <text x="16" y="135" font-size="11" font-family="ui-monospace, monospace" fill="var(--teal)">TXT: pm, id, pr, dc, ch</text>
+          <rect x="16" y="154" width="176" height="26" rx="8" fill="var(--teal-soft)"/>
+          <text x="104" y="171" text-anchor="middle" font-size="11" font-weight="650" fill="var(--teal)">NET-003 · 177–537 ms</text>
+        </g>
+
+        <!-- Step 2 -->
+        <g transform="translate(243, 14)">
+          <rect x="0" y="0" width="208" height="196" rx="16" fill="var(--surface-strong)" stroke="var(--border-strong)" stroke-width="1.2"/>
+          <circle cx="34" cy="36" r="18" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.5"/>
+          <text x="34" y="41" text-anchor="middle" font-size="13" font-weight="700" fill="var(--blue)" font-family="ui-monospace, monospace">02</text>
+          <text x="62" y="34" font-size="13.5" font-weight="700" fill="var(--text)">QR / PIN Pairing</text>
+          <text x="62" y="50" font-size="11" fill="var(--text-3)">§18.4 · PLAT-002</text>
+          <line x1="16" y1="68" x2="192" y2="68" stroke="var(--border)" stroke-width="1"/>
+          <text x="16" y="92" font-size="12" fill="var(--text-2)">Взаимный код сверки</text>
+          <text x="16" y="111" font-size="12" fill="var(--text-2)">против MITM-атак.</text>
+          <text x="16" y="135" font-size="11" font-family="ui-monospace, monospace" fill="var(--blue)">Keychain / Keystore</text>
+          <rect x="16" y="154" width="176" height="26" rx="8" fill="var(--blue-soft)"/>
+          <text x="104" y="171" text-anchor="middle" font-size="11" font-weight="650" fill="var(--blue)">Ключи в защищённом ОС</text>
+        </g>
+
+        <!-- Step 3 -->
+        <g transform="translate(476, 14)">
+          <rect x="0" y="0" width="208" height="196" rx="16" fill="var(--surface-strong)" stroke="var(--border-strong)" stroke-width="1.2"/>
+          <circle cx="34" cy="36" r="18" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+          <text x="34" y="41" text-anchor="middle" font-size="13" font-weight="700" fill="var(--green)" font-family="ui-monospace, monospace">03</text>
+          <text x="62" y="34" font-size="13.5" font-weight="700" fill="var(--text)">Взаимный mTLS</text>
+          <text x="62" y="50" font-size="11" fill="var(--text-3)">TLS 1.3 · rustls</text>
+          <line x1="16" y1="68" x2="192" y2="68" stroke="var(--border)" stroke-width="1"/>
+          <text x="16" y="92" font-size="12" fill="var(--text-2)">Двусторонний пиннинг</text>
+          <text x="16" y="111" font-size="12" fill="var(--text-2)">сертификатов без CA.</text>
+          <text x="16" y="135" font-size="11" font-family="ui-monospace, monospace" fill="var(--green)">Бюджет §6.8 до байт</text>
+          <rect x="16" y="154" width="176" height="26" rx="8" fill="var(--green-soft)"/>
+          <text x="104" y="171" text-anchor="middle" font-size="11" font-weight="650" fill="var(--green)">Никакой своей крипто</text>
+        </g>
+
+        <!-- Step 4 -->
+        <g transform="translate(709, 14)">
+          <rect x="0" y="0" width="208" height="196" rx="16" fill="var(--surface-strong)" stroke="var(--teal)" stroke-width="1.6"/>
+          <circle cx="34" cy="36" r="18" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.5"/>
+          <text x="34" y="41" text-anchor="middle" font-size="13" font-weight="700" fill="var(--teal)" font-family="ui-monospace, monospace">04</text>
+          <text x="62" y="34" font-size="13.5" font-weight="700" fill="var(--text)">Two-Phase Publish</text>
+          <text x="62" y="50" font-size="11" fill="var(--text-3)">CORE-004 · SHA-256</text>
+          <line x1="16" y1="68" x2="192" y2="68" stroke="var(--border)" stroke-width="1"/>
+          <text x="16" y="92" font-size="12" fill="var(--text-2)">1) Запись в staging</text>
+          <text x="16" y="111" font-size="12" fill="var(--text-2)">2) Сверка SHA-256</text>
+          <text x="16" y="130" font-size="12" fill="var(--text-2)">3) Атомарная публикация</text>
+          <rect x="16" y="154" width="176" height="26" rx="8" fill="var(--teal-soft)"/>
+          <text x="104" y="171" text-anchor="middle" font-size="11" font-weight="650" fill="var(--teal)">Битый байт = отказ</text>
+        </g>
+
+        <!-- Step 5 -->
+        <g transform="translate(942, 14)">
+          <rect x="0" y="0" width="208" height="196" rx="16" fill="var(--surface-strong)" stroke="var(--purple)" stroke-width="1.6"/>
+          <circle cx="34" cy="36" r="18" fill="var(--purple-soft)" stroke="var(--purple)" stroke-width="1.5"/>
+          <text x="34" y="41" text-anchor="middle" font-size="13" font-weight="700" fill="var(--purple)" font-family="ui-monospace, monospace">05</text>
+          <text x="62" y="34" font-size="13.5" font-weight="700" fill="var(--text)">L4 Authority</text>
+          <text x="62" y="50" font-size="11" fill="var(--text-3)">§21.2 · may_mutate</text>
+          <line x1="16" y1="68" x2="192" y2="68" stroke="var(--border)" stroke-width="1"/>
+          <text x="16" y="92" font-size="12" fill="var(--text-2)">Источник фиксирует</text>
+          <text x="16" y="111" font-size="12" fill="var(--text-2)">квитанцию отказа,</text>
+          <text x="16" y="130" font-size="12" fill="var(--text-2)">приёмник открывает эпоху</text>
+          <rect x="16" y="154" width="176" height="26" rx="8" fill="var(--purple-soft)"/>
+          <text x="104" y="171" text-anchor="middle" font-size="11" font-weight="650" fill="var(--purple)">Строго 1 писатель</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="grid-2" style="align-items:center;">
+      <div class="card" style="display:flex;gap:14px;align-items:center;padding:12px 14px;">
+        <div class="mac-frame" style="width:190px;flex-shrink:0;">
+          <div class="mac-bar" style="height:18px;"><span class="mac-dot r" style="width:6px;height:6px;"></span><span class="mac-dot y" style="width:6px;height:6px;"></span><span class="mac-dot g" style="width:6px;height:6px;"></span></div>
+          <div class="mac-body" style="aspect-ratio:16/10;">
+            <img data-light="../screenshots/macos/devices-light.png" data-dark="../screenshots/macos/devices-dark.png" src="../screenshots/macos/devices-light.png" alt="macOS Discovery & Devices">
+          </div>
+        </div>
+        <div>
+          <span class="badge b-physical">Шаг 1–2 · macOS</span>
+          <h3 style="margin-top:6px;">Экран Devices & Pairing</h3>
+          <p class="small" style="margin-top:4px;">Живое обнаружение по mDNS + проверка пина сертификата без ввода IP.</p>
+        </div>
+      </div>
+
+      <div class="card" style="display:flex;gap:14px;align-items:center;padding:12px 14px;">
+        <div class="phone-frame" style="width:76px;flex-shrink:0;border-radius:14px;padding:4px;">
+          <div class="phone-screen" style="border-radius:10px;aspect-ratio:9/18;">
+            <img data-light="../screenshots/android/receive-done-light.png" data-dark="../screenshots/android/receive-done-dark.png" src="../screenshots/android/receive-done-light.png" alt="Android Receive Done">
+          </div>
+        </div>
+        <div>
+          <span class="badge b-proved">Шаг 4–5 · Android</span>
+          <h3 style="margin-top:6px;">Приём и проверка SHA-256</h3>
+          <p class="small" style="margin-top:4px;">Атомарная публикация и мгновенный переход в <span class="mono">ActionReady</span>.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 7: L4 AUTHORITY & FORMAL VERIFICATION -->
+<section class="slide" data-title="Защита от конфликтов L4 и формальная верификация" data-notes="Один из самых трудных вопросов распределённых систем — как гарантировать отсутствие split-brain, то есть двух одновременных писателей, если сеть оборвётся прямо в момент передачи? В Carry-On источник сначала записывает на диск квитанцию отказа от авторитета (таблица authority_receipts), и только после этого отправляет подтверждение приёмнику. Если связь порвалась посередине — приёмник попадает в состояние AMBIGUOUS, где запись заблокирована до явного вызова recover_authority с отметкой о риске конфликта. Мы не просто тестировали это: мы формально проверили модель протокола в Kani (11 из 11 исчерпывающих доказательств) и Stateright (все чередования с потерями и сбоями), провели 6 классов fault-injection и физически убили процесс Mac через kill -9.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>07 · Безопасность записи · §21.2 / AUTH-001..005</div>
+      <h2>Как исключён split-brain: эпохи, квитанции и <span class="grad">формальные доказательства</span></h2>
+    </div>
+
+    <div class="grid-asymmetric" style="flex:1;min-height:0;">
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <h3>Протокол передачи эпохи (L4 Authority Transfer)</h3>
+          <span class="badge b-proved">Fail-Closed</span>
+        </div>
+
+        <svg viewBox="0 0 600 250" width="100%" style="display:block;height:auto;" role="img" aria-label="Диаграмма передачи L4-авторитета и блокировки при сбое">
+          <!-- Lifelines -->
+          <rect x="20" y="10" width="160" height="34" rx="10" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.3"/>
+          <text x="100" y="31" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--teal)">Источник (Epoch N)</text>
+          <line x1="100" y1="44" x2="100" y2="236" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+          <rect x="420" y="10" width="160" height="34" rx="10" fill="var(--blue-soft)" stroke="var(--blue)" stroke-width="1.3"/>
+          <text x="500" y="31" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--blue)">Приёмник (Epoch N+1)</text>
+          <line x1="500" y1="44" x2="500" y2="236" stroke="var(--border-strong)" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+          <!-- 1. Propose -->
+          <line x1="106" y1="72" x2="488" y2="72" stroke="var(--teal)" stroke-width="2"/>
+          <polygon points="488,67 498,72 488,77" fill="var(--teal)"/>
+          <text x="300" y="65" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text)">1. Propose(state_hash, epoch N → N+1)</text>
+
+          <!-- 2. Accept -->
+          <line x1="494" y1="104" x2="112" y2="104" stroke="var(--blue)" stroke-width="2"/>
+          <polygon points="112,99 102,104 112,109" fill="var(--blue)"/>
+          <text x="300" y="97" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--text)">2. Accept → pending epoch (запись ещё закрыта)</text>
+
+          <!-- 3. Durable Receipt -->
+          <rect x="18" y="122" width="164" height="38" rx="9" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.3"/>
+          <text x="100" y="138" text-anchor="middle" font-size="11" font-weight="700" fill="var(--amber)">3. Запись квитанции на диск</text>
+          <text x="100" y="152" text-anchor="middle" font-size="10.5" fill="var(--text-2)" font-family="ui-monospace, monospace">may_mutate := false</text>
+
+          <!-- 4. Commit Receipt -->
+          <line x1="184" y1="141" x2="488" y2="141" stroke="var(--green)" stroke-width="2"/>
+          <polygon points="488,136 498,141 488,146" fill="var(--green)"/>
+          <text x="336" y="134" text-anchor="middle" font-size="11" font-weight="650" fill="var(--green)">4. Relinquish Receipt</text>
+
+          <!-- 5. Finalize -->
+          <rect x="418" y="162" width="164" height="34" rx="9" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.3"/>
+          <text x="500" y="183" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--green)">5. Владелец · may_mutate = true</text>
+
+          <!-- Interruption box -->
+          <rect x="18" y="206" width="564" height="34" rx="9" fill="var(--red-soft)" stroke="var(--red)" stroke-width="1.2"/>
+          <text x="300" y="227" text-anchor="middle" font-size="11.5" font-weight="650" fill="var(--red)">Обрыв на шаге 3–4 → AMBIGUOUS-эпоха: запись БЛОКИРОВАНА до явного recover_authority</text>
+        </svg>
+
+        <div class="small muted">Ключевое правило: прочная запись квитанции отказа на источнике происходит <strong>ДО</strong> активации новой эпохи на приёмнике.</div>
+      </div>
+
+      <div style="display:grid;grid-template-rows:repeat(4,1fr);gap:10px;">
+        <div class="card" style="padding:12px 15px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-weight:700;font-size:15px;">11 / 11 Kani Proofs</div>
+            <div class="small">Исчерпывающая верификация чистых переходов эпох и квитанций без циклов.</div>
+          </div>
+          <span class="badge b-model">MODEL</span>
+        </div>
+
+        <div class="card" style="padding:12px 15px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-weight:700;font-size:15px;">Stateright Model Checking</div>
+            <div class="small">Все чередования двух устройств, потери/дубли пакетов и окна сбоев §19.3.6.</div>
+          </div>
+          <span class="badge b-model">MODEL</span>
+        </div>
+
+        <div class="card" style="padding:12px 15px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-weight:700;font-size:15px;">6 / 6 Fault-Injection</div>
+            <div class="small">Битые чанки, обрыв при коммите, переполнение бюджета, устаревшая эпоха.</div>
+          </div>
+          <span class="badge b-proved">PROVED</span>
+        </div>
+
+        <div class="card card-accent" style="padding:12px 15px;display:flex;justify-content:space-between;align-items:center;gap:12px;">
+          <div>
+            <div style="font-weight:700;font-size:15px;">Source-off (<span class="mono">kill -9</span>)</div>
+            <div class="small">Mac убит после передачи → A04 правит сам; перезапущенный Mac: <span class="mono">may_mutate == false</span>.</div>
+          </div>
+          <span class="badge b-physical">PHYSICAL</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 8: MATH CORE (BLOCK-SUM THEOREM) -->
+<section class="slide" data-title="Математическая основа — прогрессивное замыкание и теорема блочных сумм" data-notes="Почему Carry-On стартует мгновенно даже для гигабайтных данных? В основе лежат два связанных результата. Первый — в рабочем движке: прогрессивная стратегия D переносит до первого действия только минимальное авторитетное замыкание, а тяжёлый опциональный хвост догружается по требованию. На реальном Kiwix ZIM 27 MB по проводу ушло всего 45 522 байта (0.1154% в локальном замере D/A), а для энциклопедии WikiMed 1.86 GB — 0.0007%. Второй — математическая теорема блочных сумм из main.tex: иерархическое кодирование обновляет всего q+1 символов состояния (исследуется как opt-in индекс blocksum-checkpoint со статусом RESEARCH).">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="slide-head-row">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>08 · Математическая основа · main.tex + Strategy D</div>
+          <h2>Почему не нужно ждать гигабайт: <span class="grad">прогрессивное замыкание</span></h2>
+        </div>
+        <div class="pill-row">
+          <span class="badge b-physical">Strategy D · OBSERVED</span>
+          <span class="badge b-model">Block-Sum · RESEARCH</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:16px 20px;">
+      <svg viewBox="0 0 1140 198" width="100%" style="display:block;height:auto;max-height:198px;" role="img" aria-label="Сравнение Стратегии A и Стратегии D">
+        <!-- Strategy A -->
+        <text x="12" y="24" font-size="13.5" font-weight="700" fill="var(--text)">Стратегия A (обычный перенос целиком)</text>
+        <text x="1128" y="24" text-anchor="end" font-size="12" fill="var(--text-3)">Пользователь ждёт 100% файла</text>
+        <rect x="12" y="36" width="940" height="36" rx="10" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-width="1.2"/>
+        <rect x="14" y="38" width="936" height="32" rx="8" fill="var(--amber-soft)"/>
+        <text x="480" y="59" text-anchor="middle" font-size="12.5" font-weight="650" fill="var(--amber)">Загрузка всего документа / архива ZIM (27 MB – 1.86 GB) до первого клика</text>
+        <rect x="964" y="36" width="164" height="36" rx="10" fill="var(--surface-subtle)" stroke="var(--border-strong)"/>
+        <text x="1046" y="59" text-anchor="middle" font-size="12" font-weight="700" fill="var(--text-2)">Старт работы ⏱</text>
+
+        <!-- Strategy D -->
+        <text x="12" y="110" font-size="13.5" font-weight="700" fill="var(--teal)">Стратегия D (Carry-On Progressive — минимальное замыкание)</text>
+        <text x="1128" y="110" text-anchor="end" font-size="12" font-weight="650" fill="var(--teal)">Порог цели: &lt; 50% (на практике &lt; 0.2%)</text>
+        <rect x="12" y="122" width="142" height="40" rx="10" fill="var(--teal)" />
+        <text x="83" y="146" text-anchor="middle" font-size="12" font-weight="700" fill="#FFFFFF">Замыкание (45 KB)</text>
+
+        <rect x="164" y="122" width="184" height="40" rx="10" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.5"/>
+        <text x="256" y="146" text-anchor="middle" font-size="12.5" font-weight="750" fill="var(--green)">✓ ACTION_READY!</text>
+
+        <rect x="358" y="122" width="770" height="40" rx="10" fill="var(--surface-subtle)" stroke="var(--border-strong)" stroke-dasharray="6 4"/>
+        <text x="743" y="146" text-anchor="middle" font-size="12" fill="var(--text-2)">Опциональный тяжёлый хвост (остальные 99.8% архива / тайлов) — отложен и подгружается по требованию</text>
+
+        <text x="12" y="186" font-size="11.5" fill="var(--text-3)">+ Теорема блочных сумм (main.tex): иерархическое кодирование слоёв даёт локальное обновление всего (q + 1) символов (opt-in RESEARCH view).</text>
+      </svg>
+    </div>
+
+    <div class="grid-3">
+      <div class="card card-accent">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="small" style="font-weight:650;">Kiwix ZIM · 27 MB</span>
+          <span class="badge b-physical">PHYSICAL + LOCAL</span>
+        </div>
+        <div class="kpi-val grad num" style="margin:8px 0 4px;">45 522 B</div>
+        <div class="small">На проводе для 27 MB ZIM (<strong>D/A = 0.1154%</strong> LOCAL · 0.1685% на проводе). Сам архив не копировался.</div>
+      </div>
+
+      <div class="card card-blue">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="small" style="font-weight:650;">WikiMed · 1.86 GB</span>
+          <span class="badge b-local">OBSERVED · LOCAL</span>
+        </div>
+        <div class="kpi-val num" style="color:var(--blue);margin:8px 0 4px;">0.0007%</div>
+        <div class="small">Соотношение байт до первого действия D/A для гигантской оффлайн-энциклопедии 1.86 GB.</div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="small" style="font-weight:650;">Теорема <span class="mono">main.tex</span></span>
+          <span class="badge b-model">RESEARCH · KANI 4/4</span>
+        </div>
+        <div class="kpi-val num" style="color:var(--purple);margin:8px 0 4px;">q + 1</div>
+        <div class="small">Число обновляемых символов (endpoint cost) в блочно-суммовом индексе (<span class="mono">blocksum-checkpoint</span>, вне prod-пути).</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 9: REAL BENCHMARKS & METRICS -->
+<section class="slide" data-title="Реальные замеры и проверяемые метрики" data-notes="Все цифры на этом слайде — реальные замеры на живом железе (Mac и Samsung Galaxy A04 на Android 13), без симуляций и приукрашивания. Каждая карточка имеет честную метку PHYSICAL или LOCAL. Discovery NET-003 срабатывает за 177 миллисекунд от A04 к Mac и за 308–537 миллисекунд обратно — это в 18–56 раз быстрее установленного порога в 10 секунд. Полный 8-этапный цикл на ARM64 процессоре Galaxy A04 занимает 586–692 миллисекунды — меньше секунды. Мы также проверили кооперативную паузу и возобновление на 5 мегабайтах через 2 плеча соединения с итоговой проверкой verify ok: true, а любая подмена хеша или внезапный kill -9 дают ровно 0% повреждённых данных.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="slide-head-row">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>09 · Измеренные результаты · Mac ⇄ Samsung Galaxy A04</div>
+          <h2>Реальные замеры на железе с честной маркировкой</h2>
+        </div>
+        <span class="badge b-physical">Реальный LAN · TLS 1.3</span>
+      </div>
+    </div>
+
+    <div class="grid-2" style="flex:1;min-height:0;">
+      <!-- Card 1: Discovery SVG Chart -->
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <h3>Discovery NET-003 (mDNS ⇄ NSD)</h3>
+            <div class="small">В <strong>18–56× быстрее</strong> целевого порога 10 000 ms</div>
+          </div>
+          <span class="badge b-physical">OBSERVED · PHYSICAL</span>
+        </div>
+
+        <svg viewBox="0 0 500 132" width="100%" style="display:block;height:auto;" role="img" aria-label="График времени обнаружения NET-003">
+          <text x="0" y="16" font-size="11.5" font-weight="600" fill="var(--text-2)">A04 → Mac (NSD → mDNS)</text>
+          <text x="498" y="16" text-anchor="end" font-size="12" font-weight="700" fill="var(--teal)" font-family="ui-monospace, monospace">177 ms</text>
+          <rect x="0" y="23" width="498" height="12" rx="6" fill="var(--surface-subtle)"/>
+          <rect x="0" y="23" width="22" height="12" rx="6" fill="var(--teal)"/>
+
+          <text x="0" y="56" font-size="11.5" font-weight="600" fill="var(--text-2)">Mac → A04 (handoff chain)</text>
+          <text x="498" y="56" text-anchor="end" font-size="12" font-weight="700" fill="var(--blue)" font-family="ui-monospace, monospace">308 ms</text>
+          <rect x="0" y="63" width="498" height="12" rx="6" fill="var(--surface-subtle)"/>
+          <rect x="0" y="63" width="38" height="12" rx="6" fill="var(--blue)"/>
+
+          <text x="0" y="96" font-size="11.5" font-weight="600" fill="var(--text-2)">Mac → A04 (холодный поиск)</text>
+          <text x="498" y="96" text-anchor="end" font-size="12" font-weight="700" fill="var(--blue)" font-family="ui-monospace, monospace">537 ms</text>
+          <rect x="0" y="103" width="498" height="12" rx="6" fill="var(--surface-subtle)"/>
+          <rect x="0" y="103" width="66" height="12" rx="6" fill="var(--blue)"/>
+
+          <line x1="497" y1="20" x2="497" y2="128" stroke="var(--amber)" stroke-width="1.5" stroke-dasharray="3 3"/>
+          <text x="492" y="128" text-anchor="end" font-size="10.5" font-weight="650" fill="var(--amber)">Порог NET-003: 10 000 ms (шкала нелинейно сжата)</text>
+        </svg>
+      </div>
+
+      <!-- Card 2: Full 8-stage on Galaxy A04 -->
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <h3>Полный 8-этапный цикл на Galaxy A04</h3>
+            <div class="small">Бюджетный ARM64 (Android 13), весь C ABI конвейер &lt; 1 с</div>
+          </div>
+          <span class="badge b-local">LOCAL · DEVICE-LOCAL</span>
+        </div>
+
+        <div style="display:flex;align-items:baseline;gap:12px;">
+          <div class="kpi-val num" style="color:var(--blue);">586–692 ms</div>
+          <div class="small">до <span class="mono">ActionReady</span></div>
+        </div>
+
+        <svg viewBox="0 0 500 58" width="100%" style="display:block;height:auto;" role="img" aria-label="Полоса времени 8-этапного цикла на A04">
+          <defs>
+            <linearGradient id="a04Grad" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#0D9488"/>
+              <stop offset="100%" stop-color="#007AFF"/>
+            </linearGradient>
+          </defs>
+          <rect x="0" y="6" width="498" height="20" rx="10" fill="var(--surface-subtle)" stroke="var(--border)"/>
+          <rect x="2" y="8" width="338" height="16" rx="8" fill="url(#a04Grad)"/>
+          <line x1="497" y1="2" x2="497" y2="30" stroke="var(--green)" stroke-width="2"/>
+          <text x="8" y="46" font-size="11" fill="var(--text-2)">Open → Cut → TLS → Import → Verify → L4 Transfer → Evidence</text>
+          <text x="498" y="46" text-anchor="end" font-size="11" font-weight="700" fill="var(--green)">1 000 ms</text>
+        </svg>
+      </div>
+
+      <!-- Card 3: Suspend / Resume 5 MB -->
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <h3>Кооперативный Suspend / Resume (§11.2)</h3>
+            <div class="small">Пауза мобильного приложения + догрузка по новому соединению</div>
+          </div>
+          <span class="badge b-physical">OBSERVED · PHYSICAL</span>
+        </div>
+
+        <svg viewBox="0 0 500 84" width="100%" style="display:block;height:auto;" role="img" aria-label="Таймлайн Suspend и Resume на 5 MB">
+          <rect x="0" y="12" width="186" height="30" rx="8" fill="var(--teal-soft)" stroke="var(--teal)" stroke-width="1.3"/>
+          <text x="93" y="31" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--teal)">Плечо 1 · Checkpoint</text>
+
+          <rect x="196" y="12" width="84" height="30" rx="8" fill="var(--amber-soft)" stroke="var(--amber)" stroke-width="1.2" stroke-dasharray="4 3"/>
+          <text x="238" y="31" text-anchor="middle" font-size="11" font-weight="700" fill="var(--amber)">Suspend</text>
+
+          <rect x="290" y="12" width="208" height="30" rx="8" fill="var(--green-soft)" stroke="var(--green)" stroke-width="1.3"/>
+          <text x="394" y="31" text-anchor="middle" font-size="11.5" font-weight="700" fill="var(--green)">Плечо 2 · 5 MB · verify ok: true</text>
+
+          <text x="0" y="66" font-size="11.5" fill="var(--text-2)">Также физически подтверждён L0/L1 перенос 500 KB PNG → открыт в Samsung Gallery.</text>
+        </svg>
+      </div>
+
+      <!-- Card 4: Fail-closed Integrity -->
+      <div class="card card-accent" style="display:flex;flex-direction:column;justify-content:space-between;gap:10px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div>
+            <h3>Подмена хеша и обрыв <span class="mono">kill -9</span></h3>
+            <div class="small">Двухфазная публикация <span class="mono">CORE-004</span> работает fail-closed</div>
+          </div>
+          <span class="badge b-proved">PROVED + PHYSICAL</span>
+        </div>
+
+        <div style="display:flex;align-items:baseline;gap:12px;">
+          <div class="kpi-val num" style="color:var(--green);">0%</div>
+          <div class="small" style="color:var(--text);">повреждённых или частично опубликованных объектов</div>
+        </div>
+
+        <div class="card-subtle small" style="font-family:var(--font-mono);color:var(--text);">
+          Подмена SHA-256 → <span style="color:var(--red);font-weight:700;">E_OBJECT_DIGEST_MISMATCH (REFUSED)</span><br>
+          Внезапный kill -9 → незавершённый staging отброшен, A04 продолжает правки сам.
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 10: COMPARISON -->
+<section class="slide" data-title="Честное сравнение с аналогами" data-notes="Сравним Carry-On с самыми популярными способами перенести работу между устройствами. Apple Handoff великолепен, но закрыт внутри Apple. KDE Connect умеет передавать файлы и буфер обмена по LAN, но не переносит структурированную сессию приложения и не защищает от конфликта двух писателей. Syncthing и Google Drive синхронизируют уже сохранённые файлы целиком и при параллельном редактировании создают конфликтные копии. Carry-On закрывает именно этот пробел: macOS ⇄ Android, полностью локально по LAN, с несохранённым состоянием L3, строгой защитой L4 и прогрессивным стартом.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>10 · Позиционирование</div>
+      <h2>Честное сравнение с существующими решениями</h2>
+      <p class="lead">Каждый инструмент хорош для своей задачи — Carry-On решает именно задачу <strong>кроссплатформенного продолжения живой сессии</strong>.</p>
+    </div>
+
+    <div class="tbl-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:31%;">Критерий</th>
+            <th class="center col-hi" style="width:15%;">Carry-On</th>
+            <th class="center" style="width:13.5%;">Apple Handoff</th>
+            <th class="center" style="width:13.5%;">KDE Connect</th>
+            <th class="center" style="width:13.5%;">Syncthing</th>
+            <th class="center" style="width:13.5%;">Google Drive</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Кроссплатформенность macOS ⇄ Android</strong></td>
+            <td class="center col-hi"><span class="ok">✓ Да</span></td>
+            <td class="center"><span class="no">✕ Только Apple</span></td>
+            <td class="center"><span class="ok">✓ Да</span></td>
+            <td class="center"><span class="ok">✓ Да</span></td>
+            <td class="center"><span class="ok">✓ Да</span></td>
+          </tr>
+          <tr>
+            <td><strong>Без облака и интернета (прямой LAN)</strong></td>
+            <td class="center col-hi"><span class="ok">✓ Да (mTLS)</span></td>
+            <td class="center"><span class="part">◐ Частично</span></td>
+            <td class="center"><span class="ok">✓ Да</span></td>
+            <td class="center"><span class="ok">✓ Да</span></td>
+            <td class="center"><span class="no">✕ Облако</span></td>
+          </tr>
+          <tr>
+            <td><strong>Несохранённое состояние и контекст (L3)</strong></td>
+            <td class="center col-hi"><span class="ok">✓ Да (адаптер)</span></td>
+            <td class="center"><span class="ok">✓ Да</span></td>
+            <td class="center"><span class="no">✕ Только файлы</span></td>
+            <td class="center"><span class="no">✕ Сохран. файлы</span></td>
+            <td class="center"><span class="no">✕ Сохран. файлы</span></td>
+          </tr>
+          <tr>
+            <td><strong>Защита от 2 писателей / Split-Brain (L4)</strong></td>
+            <td class="center col-hi"><span class="ok">✓ Эпохи + Kani</span></td>
+            <td class="center"><span class="no">✕ Нет гарантии</span></td>
+            <td class="center"><span class="no">✕ Нет</span></td>
+            <td class="center"><span class="no">✕ Конфл. копии</span></td>
+            <td class="center"><span class="part">◐ Только онлайн</span></td>
+          </tr>
+          <tr>
+            <td><strong>Прогрессивный старт до загрузки всего файла</strong></td>
+            <td class="center col-hi"><span class="ok">✓ Strategy D</span></td>
+            <td class="center"><span class="part">◐ Для URL/App</span></td>
+            <td class="center"><span class="no">✕ Файл целиком</span></td>
+            <td class="center"><span class="no">✕ Файл целиком</span></td>
+            <td class="center"><span class="no">✕ Файл целиком</span></td>
+          </tr>
+          <tr>
+            <td><strong>Побайтовая проверка SHA-256 до публикации</strong></td>
+            <td class="center col-hi"><span class="ok">✓ CORE-004</span></td>
+            <td class="center"><span class="part">◐ Закрыто</span></td>
+            <td class="center"><span class="part">◐ TLS-поток</span></td>
+            <td class="center"><span class="ok">✓ Блоки</span></td>
+            <td class="center"><span class="part">◐ Сервер</span></td>
+          </tr>
+          <tr>
+            <td><strong>Открытая архитектура без переноса кода (§3.8)</strong></td>
+            <td class="center col-hi"><span class="ok">✓ MIT/Apache</span></td>
+            <td class="center"><span class="no">✕ Проприетар.</span></td>
+            <td class="center"><span class="ok">✓ GPL</span></td>
+            <td class="center"><span class="ok">✓ MPL-2.0</span></td>
+            <td class="center"><span class="no">✕ Проприетар.</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 11: SCIENTIFIC INTEGRITY / CLAIM LABELS -->
+<section class="slide" data-title="Научная честность — система меток (§2)" data-notes="Особая гордость нашего проекта — строгая научная и инженерная честность. В спецификации Carry-On закреплён закон §2: каждое утверждение обязано иметь точную метку и ссылку на проверяемое доказательство. Мы принципиально не смешиваем локальный тест на 127.0.0.1 с физическим тестом между двумя устройствами — даже если этот локальный тест бежал на реальном Android-телефоне. И мы прямо говорим жюри: ни одна платформа ещё не объявлена полностью «supported», потому что полная приёмка §30 и дистрибутивная подпись PLAT-006 — это наш следующий этап.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="slide-head-row">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>11 · Методология · Спецификация §2</div>
+          <h2>Научная честность: <span class="grad">метки доказательности — это закон</span></h2>
+        </div>
+        <span class="badge b-proved">Никаких завышенных заявлений</span>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <span class="badge b-proved" style="align-self:flex-start;">PROVED</span>
+        <h3>Доказано инвариантом</h3>
+        <p class="small">Двухфазная публикация (<span class="mono">CORE-004</span>) — ноль потери авторитетных данных; 6/6 fault-injection сценариев; защита FFI от паник (<span class="mono">ffi_guard!</span>).</p>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <span class="badge b-model" style="align-self:flex-start;">MODEL</span>
+        <h3>Формальная модель</h3>
+        <p class="small"><strong>11/11 Kani</strong> + <strong>Stateright</strong> проверяют модель протокола L4 (не подменяя собой доказательство кода SQLite/TLS — это честно оговорено).</p>
+      </div>
+
+      <div class="card card-accent" style="display:flex;flex-direction:column;gap:8px;">
+        <span class="badge b-physical" style="align-self:flex-start;">OBSERVED · PHYSICAL</span>
+        <h3>Физически между 2 машинами</h3>
+        <p class="small">Mac ⇄ Galaxy A04 по реальной LAN TLS 1.3: discovery 177–537 ms, 500 KB Gallery, 5 MB suspend/resume, Kiwix 45 KB, source-off <span class="mono">kill -9</span>.</p>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <span class="badge b-local" style="align-self:flex-start;">OBSERVED · LOCAL</span>
+        <h3>Локальный контур (loopback)</h3>
+        <p class="small">8-этапный цикл на A04 (586–692 ms), PhotoCraft (2 окна на 1 Mac), бенчмарки на 1.86 GB WikiMed. <strong>Никогда не выдаётся за кросс-устройство.</strong></p>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <span class="badge b-target" style="align-self:flex-start;">TARGET</span>
+        <h3>Следующий этап (не заявлено)</h3>
+        <p class="small">Полная приёмка <strong>§30</strong> на реальном железе и релизная подпись <strong>PLAT-006</strong> (signed APK / notarized macOS). Поэтому <strong>ни одна ОС ещё не «supported»</strong>.</p>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <span class="badge b-unsupported" style="align-self:flex-start;">UNSUPPORTED</span>
+        <h3>Осознанно вне рамок</h3>
+        <p class="small">Миграция памяти процессов и перенос чужих бинарников — запрещены архитектурой. Carry-On переносит только типизированные данные.</p>
+      </div>
+    </div>
+
+    <div class="card-subtle small" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;color:var(--text);">
+      <span><strong>Принцип воспроизводимости:</strong> все доказательные артефакты (JSON-отчёты, скриншоты, SHA-256 манифесты) сохранены в <span class="mono">docs/evidence/</span>.</span>
+      <span class="mono muted">spec §2 · EVD-003 · PLAT-001</span>
+    </div>
+  </div>
+</section>
+
+<!-- SLIDE 12: SUMMARY & LIVE DEMO -->
+<section class="slide" data-title="Итог и живая демонстрация" data-notes="Подведу три главных итога. Первое: создан рабочий открытый движок на Rust со стабильным C ABI 1.3, двумя нативными приложениями для macOS и Android и двумя SDK. Второе: все ключевые сценарии измерены на реальных устройствах по локальной сети — от discovery за 177 миллисекунд и 0.115% трафика в Kiwix до выживания после kill -9. Третье: безопасность подкреплена формальной верификацией Kani и Stateright и строгой системой научных меток. А теперь самое интересное — сейчас покажу вживую перенос Mac ⇄ Android в Carry-On Studio! Спасибо за внимание, готов к вопросам жюри.">
+  <div class="inner">
+    <div class="slide-head">
+      <div class="eyebrow"><span class="dot"></span>12 · Итог и живая демонстрация</div>
+      <h2>Carry-On: <span class="grad">продолжение работы без границ экосистем</span></h2>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <div class="mono" style="font-size:12px;font-weight:750;color:var(--teal);">РЕЗУЛЬТАТ 01</div>
+        <h3 style="margin-top:6px;">Единый открытый стек</h3>
+        <p class="small" style="margin-top:6px;">Движок на <strong>Rust</strong>, стабильный <strong>C ABI 1.3</strong>, нативные приложения для <strong>macOS</strong> (SwiftUI) и <strong>Android</strong> (Jetpack Compose) + Swift Package и Kotlin AAR.</p>
+      </div>
+
+      <div class="card">
+        <div class="mono" style="font-size:12px;font-weight:750;color:var(--blue);">РЕЗУЛЬТАТ 02</div>
+        <h3 style="margin-top:6px;">Подтверждено на железе</h3>
+        <p class="small" style="margin-top:6px;">Mac ⇄ Galaxy A04 по LAN TLS 1.3: discovery <strong>177–537 ms</strong>, Kiwix <strong>45 KB / 27 MB</strong>, <strong>5 MB</strong> suspend/resume, source-off <span class="mono">kill -9</span>.</p>
+      </div>
+
+      <div class="card">
+        <div class="mono" style="font-size:12px;font-weight:750;color:var(--purple);">РЕЗУЛЬТАТ 03</div>
+        <h3 style="margin-top:6px;">Формальная строгость</h3>
+        <p class="small" style="margin-top:6px;"><strong>11/11 Kani</strong>, <strong>Stateright</strong>, <strong>6/6 fault-injection</strong>, 0% порчи данных (<span class="mono">CORE-004</span>) и честная система меток §2.</p>
+      </div>
+    </div>
+
+    <div class="grid-asymmetric" style="align-items:stretch;">
+      <div class="card card-accent" style="display:flex;flex-direction:column;justify-content:center;gap:10px;padding:22px 26px;">
+        <div class="pill-row">
+          <span class="badge b-physical">LIVE DEMO</span>
+          <span class="badge b-proved">org.carryon.studio.v1</span>
+        </div>
+        <div style="font-size:clamp(22px,2.3vw,30px);font-weight:750;letter-spacing:-0.025em;line-height:1.15;">
+          Сейчас покажу вживую:<br><span class="grad">Mac ⇄ Android в Carry-On Studio</span>
+        </div>
+        <p class="small" style="color:var(--text);">Рисуем на Android → 1 клик → продолжение на Mac + блокировка Read-Only L4 → 1 клик обратно.</p>
+      </div>
+
+      <div class="card" style="display:flex;flex-direction:column;justify-content:space-between;gap:12px;padding:20px 22px;">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div style="width:42px;height:42px;border-radius:12px;background:var(--text);color:var(--bg);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+            <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.67.35-1.12.64-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.27 2.75 1.05A9.3 9.3 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.32 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.81-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.59.69.49A10.27 10.27 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+          </div>
+          <div style="min-width:0;">
+            <div class="small muted">Исходный код и доказательная база</div>
+            <a href="https://github.com/Ping-2o/carry-on" target="_blank" rel="noopener" style="font-size:16px;font-weight:700;color:var(--teal);text-decoration:none;word-break:break-all;">github.com/Ping-2o/carry-on</a>
+          </div>
+        </div>
+
+        <div class="pill-row">
+          <span class="badge b-neutral">MIT / Apache-2.0</span>
+          <span class="badge b-local">C ABI 1.3</span>
+          <span class="badge b-physical">macOS · Android</span>
+        </div>
+
+        <div style="display:flex;gap:8px;align-items:center;">
+          <a href="https://github.com/Ping-2o/carry-on" target="_blank" rel="noopener" class="nav-btn" style="background:var(--teal);color:#fff;padding:0 14px;height:32px;text-decoration:none;">Открыть GitHub ↗</a>
+          <button type="button" id="copyRepoBtn" class="nav-btn" style="border:1px solid var(--border-strong);padding:0 12px;height:32px;">Копировать URL</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<!-- Speaker Notes Drawer -->
+<aside class="notes-drawer" id="notesDrawer" aria-live="polite">
+  <div class="notes-label" id="notesLabel">Заметки докладчика · Слайд 1</div>
+  <div class="notes-text" id="notesText"></div>
+</aside>
+
+<!-- Slide Overview Grid -->
+<div class="overview" id="overview" role="dialog" aria-label="Обзор слайдов">
+  <div class="overview-head">
+    <div style="font-size:18px;font-weight:700;letter-spacing:-0.02em;">Обзор презентации · Carry-On (12 слайдов)</div>
+    <button class="nav-btn" style="background:rgba(255,255,255,0.14);color:#fff;padding:0 14px;" id="closeOverview">Закрыть (Esc / G)</button>
+  </div>
+  <div class="overview-grid" id="overviewGrid"></div>
+</div>
+
+<!-- Floating Navigation Pill -->
+<nav class="nav-pill" id="navPill" aria-label="Управление презентацией">
+  <button class="nav-btn" id="btnPrev" title="Назад (←)">←</button>
+  <span class="nav-counter" id="counter">01 / 12</span>
+  <button class="nav-btn" id="btnNext" title="Вперёд (→ / Пробел)">→</button>
+  <span class="nav-sep"></span>
+  <button class="nav-btn" id="btnNotes" title="Заметки докладчика (N)">Заметки</button>
+  <button class="nav-btn" id="btnGrid" title="Все слайды (G)">Обзор</button>
+  <button class="nav-btn" id="btnTheme" title="Сменить тему (T)">Тема</button>
+  <button class="nav-btn" id="btnFs" title="Полный экран (F)">⛶</button>
+</nav>
+
+<div class="progress-track"><div class="progress-bar" id="progressBar"></div></div>
+
+<script>
+(function () {
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const total = slides.length;
+  let current = 0;
+  let idleTimer = null;
+
+  const counter = document.getElementById('counter');
+  const progressBar = document.getElementById('progressBar');
+  const notesDrawer = document.getElementById('notesDrawer');
+  const notesLabel = document.getElementById('notesLabel');
+  const notesText = document.getElementById('notesText');
+  const overview = document.getElementById('overview');
+  const overviewGrid = document.getElementById('overviewGrid');
+  const navPill = document.getElementById('navPill');
+  const btnNotes = document.getElementById('btnNotes');
+  const btnGrid = document.getElementById('btnGrid');
+  const btnTheme = document.getElementById('btnTheme');
+
+  function pad(n) { return String(n).padStart(2, '0'); }
+
+  function show(index) {
+    const next = Math.max(0, Math.min(total - 1, index));
+    slides[current].classList.remove('active');
+    current = next;
+    slides[current].classList.add('active');
+    counter.textContent = pad(current + 1) + ' / ' + pad(total);
+    progressBar.style.width = (((current + 1) / total) * 100) + '%';
+    const title = slides[current].dataset.title || ('Слайд ' + (current + 1));
+    notesLabel.textContent = 'Заметки докладчика · ' + pad(current + 1) + ' — ' + title;
+    notesText.textContent = slides[current].dataset.notes || '';
+    updateOverviewActive();
+    wakePill();
+    if (history.replaceState) {
+      history.replaceState(null, '', '#' + (current + 1));
+    }
+  }
+
+  function wakePill() {
+    navPill.classList.add('awake');
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(() => navPill.classList.remove('awake'), 2600);
+  }
+
+  function setTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    btnTheme.textContent = theme === 'dark' ? 'Светлая' : 'Тёмная';
+    document.querySelectorAll('img[data-light][data-dark]').forEach((img) => {
+      img.src = theme === 'dark' ? img.dataset.dark : img.dataset.light;
+    });
+  }
+
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute('data-theme') || 'light';
+    setTheme(cur === 'dark' ? 'light' : 'dark');
+  }
+
+  function toggleNotes() {
+    const isOpen = notesDrawer.classList.toggle('open');
+    btnNotes.classList.toggle('on', isOpen);
+  }
+
+  function buildOverview() {
+    overviewGrid.innerHTML = '';
+    slides.forEach((s, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'ov-card' + (i === current ? ' current' : '');
+      const h = s.querySelector('h1, h2');
+      btn.innerHTML =
+        '<div class="ov-num">СЛАЙД ' + pad(i + 1) + '</div>' +
+        '<div class="ov-title">' + (s.dataset.title || (h ? h.textContent : '')) + '</div>' +
+        '<div class="ov-sub">' + ((s.dataset.notes || '').slice(0, 92) + '…') + '</div>';
+      btn.addEventListener('click', () => { show(i); toggleOverview(false); });
+      overviewGrid.appendChild(btn);
+    });
+  }
+
+  function updateOverviewActive() {
+    Array.from(overviewGrid.children).forEach((el, i) => {
+      el.classList.toggle('current', i === current);
+    });
+  }
+
+  function toggleOverview(force) {
+    const open = typeof force === 'boolean' ? force : !overview.classList.contains('open');
+    overview.classList.toggle('open', open);
+    btnGrid.classList.toggle('on', open);
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+    } else {
+      document.exitFullscreen && document.exitFullscreen();
+    }
+  }
+
+  document.getElementById('btnPrev').addEventListener('click', () => show(current - 1));
+  document.getElementById('btnNext').addEventListener('click', () => show(current + 1));
+  btnNotes.addEventListener('click', toggleNotes);
+  btnGrid.addEventListener('click', () => toggleOverview());
+  document.getElementById('closeOverview').addEventListener('click', () => toggleOverview(false));
+  btnTheme.addEventListener('click', toggleTheme);
+  document.getElementById('btnFs').addEventListener('click', toggleFullscreen);
+
+  document.addEventListener('mousemove', wakePill, { passive: true });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const key = e.key;
+    if (overview.classList.contains('open')) {
+      if (key === 'Escape' || key.toLowerCase() === 'g') { e.preventDefault(); toggleOverview(false); }
+      return;
+    }
+    if (key === 'ArrowRight' || key === ' ' || key === 'Enter' || key === 'PageDown') {
+      e.preventDefault(); show(current + 1);
+    } else if (key === 'ArrowLeft' || key === 'Backspace' || key === 'PageUp') {
+      e.preventDefault(); show(current - 1);
+    } else if (key === 'Home') {
+      e.preventDefault(); show(0);
+    } else if (key === 'End') {
+      e.preventDefault(); show(total - 1);
+    } else if (key >= '1' && key <= '9') {
+      e.preventDefault(); show(parseInt(key, 10) - 1);
+    } else if (key.toLowerCase() === 't') {
+      e.preventDefault(); toggleTheme();
+    } else if (key.toLowerCase() === 'n') {
+      e.preventDefault(); toggleNotes();
+    } else if (key.toLowerCase() === 'g') {
+      e.preventDefault(); toggleOverview();
+    } else if (key.toLowerCase() === 'f') {
+      e.preventDefault(); toggleFullscreen();
+    } else if (key === 'Escape' && notesDrawer.classList.contains('open')) {
+      toggleNotes();
+    }
+  });
+
+  // Interactive Studio flow buttons (Slide 4)
+  document.querySelectorAll('[data-studio-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = btn.dataset.studioStep;
+      document.querySelectorAll('[data-studio-step]').forEach((b) => b.classList.toggle('is-active', b === btn));
+      const detail = document.getElementById('studioStatus');
+      if (detail && btn.dataset.detail) detail.innerHTML = btn.dataset.detail;
+    });
+  });
+
+  // Copy repo URL button (Slide 12)
+  const copyBtn = document.getElementById('copyRepoBtn');
+  if (copyBtn) {
+    copyBtn.addEventListener('click', () => {
+      const url = 'https://github.com/Ping-2o/carry-on';
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(() => {
+          copyBtn.textContent = 'Скопировано ✓';
+          setTimeout(() => { copyBtn.textContent = 'Копировать URL'; }, 1800);
+        });
+      }
+    });
+  }
+
+  buildOverview();
+  setTheme('light');
+  const hashNum = parseInt((location.hash || '').replace('#', ''), 10);
+  show(hashNum >= 1 && hashNum <= total ? hashNum - 1 : 0);
+})();
+</script>
+</body>
+</html>

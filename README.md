@@ -42,6 +42,29 @@ writers. Full comparison: [`docs/COMPARISON.md`](docs/COMPARISON.md).
   zero-config discovery (engine-side mDNS on macOS, platform NSD on Android; the TXT
   contract is owned and validated by the engine).
 
+## Visual tour (macOS + Android)
+
+| macOS — Home | macOS — Send |
+| :---: | :---: |
+| ![Carry-On for macOS — Home](docs/screenshots/macos/home-light.png) | ![Carry-On for macOS — Send](docs/screenshots/macos/send-light.png) |
+| **Android — Home** | **Android — Receive Complete** |
+| ![Carry-On for Android — Home](docs/screenshots/android/home-light.png) | ![Carry-On for Android — Receive Complete](docs/screenshots/android/receive-done-light.png) |
+
+*Rendered automatically in CI from deterministic UI fixtures (full light and dark sets in [`docs/screenshots/`](docs/screenshots/)). Screenshots are presentation evidence only — they upgrade no platform claim (§2).*
+
+## Try it (prebuilt CI artifacts)
+
+To try the native apps without compiling Rust, Swift, or Android locally, download the
+latest artifacts from any green [**CI workflow run**](https://github.com/Ping-2o/carry-on/actions/workflows/ci.yml)
+(**Actions → CI → latest green run on `main` → Artifacts**):
+
+- **`CarryOn-macos`** — `CarryOn-macos.zip` containing `CarryOn.app` (Apple Silicon / macOS 14+, **ad-hoc signed, LOCAL-ONLY**; not Developer ID signed or notarized).
+- **`carryon-debug-apk`** — `app-debug.apk` (Android 10+ / API 29+, `arm64-v8a`, debug-signed; not PLAT-006 distribution signing).
+- **`carryon-kit-aar`** — `carryon-kit-release.aar` for Android SDK evaluation.
+
+Both CI builds omit the optional GPL-2.0 libzim backend (MIT OR Apache-2.0 only) and
+support one-device **Demo Mode** and **Carry-On Studio** (`LOCAL` loopback or LAN TLS 1.3).
+
 ## Status
 
 Scope: **macOS + Android** (iOS dropped by owner decision, 2026-10-29). This is a
@@ -58,6 +81,7 @@ snapshot of `main` at ABI 1.3; the authoritative tables are
 | Discovery → pairing → handoff in the apps | `OBSERVED` (physical) | NET-003 discovery 177 ms / 537 ms (gate < 10 s); paired mac ⇄ A04 transfer |
 | Kiwix companion reader | `OBSERVED` (physical carries) | reading position carried mac ⇄ A04; 45,522 B on the wire for a 27 MB ZIM |
 | PhotoCraft desktop flagship | `OBSERVED` (LOCAL) | live session carried into a second live PhotoCraft — two instances on one Mac |
+| Carry-On Studio (Live Canvas, Mac ⇄ Android) | `IMPLEMENTED` | bidirectional `org.carryon.studio.v1` over `org.carryon.editor` (LAN TLS 1.3, CORE-004 SHA-256, L4 `may_mutate`) + `LOCAL` loopback mode; CI-built & unit-tested; physical run `TARGET` |
 | Swift Package + Kotlin AAR SDKs | `IMPLEMENTED` | ABI 1.3 → SDK 1.3.0; ABI + contract-parity suites green; not published |
 | Block-sum checkpoint index | `RESEARCH` | opt-in `blocksum-checkpoint` feature; no transfer path consumes it |
 | Signed APK (PLAT-006), §30 platform acceptance | `TARGET` | no platform is "supported" |
@@ -126,6 +150,13 @@ Physical cross-device campaigns (a Mac and an Android device on one LAN) are lis
 - [`docs/COMPARISON.md`](docs/COMPARISON.md) — vs cloud save, rsync, CRIU, VM migration, demand loading
 - [`docs/BENCHMARK.md`](docs/BENCHMARK.md) — preparation-strategy benchmark
 - [`apps/README.md`](apps/README.md) — the native apps and their claim table
+- [`docs/RELEASING.md`](docs/RELEASING.md) — release signing workflow for macOS and Android (`TARGET`)
+- [`docs/SDK-VERSIONING.md`](docs/SDK-VERSIONING.md) — SDK semver and release policy (`TARGET`)
+- [`docs/QR-SCANNING.md`](docs/QR-SCANNING.md) — Android CameraX QR scan and macOS decision (`TARGET`)
+- [`docs/LARGE-SESSIONS.md`](docs/LARGE-SESSIONS.md) — ADR: large sessions beyond the 16 MiB core object cap (`TARGET`)
+- [`docs/ADAPTER-OBJECT-MODEL.md`](docs/ADAPTER-OBJECT-MODEL.md) — PhotoCraft and Kiwix adapter object model comparison (`TARGET`)
+- [`docs/kiwix-bridge/LICENSING.md`](docs/kiwix-bridge/LICENSING.md) — libzim GPL-2.0 link surface and release policy
+- [`docs/rknp/presentation.html`](docs/rknp/presentation.html) & [`docs/rknp/SPEECH-AND-QA.md`](docs/rknp/SPEECH-AND-QA.md) — presentation deck and defense notes (Russian)
 - [`docs/evidence/`](docs/evidence/) — evidence bundles
 
 ## License
