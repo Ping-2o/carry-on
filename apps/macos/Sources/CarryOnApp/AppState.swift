@@ -145,7 +145,7 @@ final class ArmedSession: Identifiable {
     var destinationName: String?
 
     var title: String { prepared.fileName }
-    var subtitle: String { CarryFormat.bytes(prepared.fileBytes) }
+    var subtitle: String { CarryFormat.bytes(UInt64(max(prepared.fileBytes, 0))) }
 
     init(prepared: PreparedHandoff) {
         self.prepared = prepared
