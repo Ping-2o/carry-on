@@ -204,8 +204,8 @@ impl Model for AuthorityTransferModel {
             actions.push(Action::SrcPropose);
         }
         if s.src_stage == SrcStage::Proposed {
-            for i in 0..s.net.len() {
-                match s.net[i] {
+            for (i, msg) in s.net.iter().enumerate() {
+                match msg {
                     Msg::Accept => actions.push(Action::SrcRecvAccept(i)),
                     Msg::Abort => actions.push(Action::SrcRecvAbort(i)),
                     _ => {}
@@ -226,8 +226,8 @@ impl Model for AuthorityTransferModel {
 
         // --- destination ------------------------------------------------------------
         if s.dst_stage == DstStage::Idle {
-            for i in 0..s.net.len() {
-                if let Msg::Proposal(_) = s.net[i] {
+            for (i, msg) in s.net.iter().enumerate() {
+                if let Msg::Proposal(_) = msg {
                     actions.push(Action::DstRecvProposal(i));
                 }
             }
@@ -236,8 +236,8 @@ impl Model for AuthorityTransferModel {
             if s.dst.has_dest_receipt && !s.dst_pending_open {
                 actions.push(Action::DstOpenPending);
             }
-            for i in 0..s.net.len() {
-                match s.net[i] {
+            for (i, msg) in s.net.iter().enumerate() {
+                match msg {
                     Msg::Commit => actions.push(Action::DstRecvCommit(i)),
                     Msg::Abort if s.dst_pending_open => actions.push(Action::DstRecvAbort(i)),
                     _ => {}
