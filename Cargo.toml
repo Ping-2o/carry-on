@@ -51,7 +51,7 @@ rcgen = "0.14"
 # Engine-side mDNS/DNS-SD (§18.3 discovery): no async runtime dependency, pure Rust
 # — advertise + browse `_carryon._tcp` from the engine on desktop targets. Android
 # uses the platform NSD responder through the app layer instead (see apps/).
-mdns-sd = "0.21"
+mdns-sd = "0.22"
 # Dev-only
 tempfile = "3"
 proptest = "1"
