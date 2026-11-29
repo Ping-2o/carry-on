@@ -357,6 +357,7 @@ struct StudioDescriptor: Sendable, Equatable {
     var from: String
     var rev: UInt64
     var evidenceClass: String
+    var replyAddr: String?
 
     init(
         session: String,
@@ -365,7 +366,8 @@ struct StudioDescriptor: Sendable, Equatable {
         docId: String,
         from: String,
         rev: UInt64,
-        evidenceClass: String
+        evidenceClass: String,
+        replyAddr: String? = nil
     ) {
         self.session = session
         self.cut = cut
@@ -374,10 +376,16 @@ struct StudioDescriptor: Sendable, Equatable {
         self.from = Self.sanitize(from, fallback: "MacBook")
         self.rev = rev
         self.evidenceClass = evidenceClass == "physical" ? "physical" : "local"
+        if let rawReply = replyAddr {
+            let clean = Self.sanitize(rawReply, fallback: "")
+            self.replyAddr = Self.isValidReplyAddr(clean) ? clean : nil
+        } else {
+            self.replyAddr = nil
+        }
     }
 
     var features: [String] {
-        [
+        var out = [
             Self.marker,
             "session=\(session)",
             "cut=\(cut)",
@@ -387,6 +395,48 @@ struct StudioDescriptor: Sendable, Equatable {
             "rev=\(rev)",
             "evid=\(evidenceClass)",
         ]
+        if let replyAddr, Self.isValidReplyAddr(replyAddr) {
+            out.append("reply_addr=\(replyAddr)")
+        }
+        return out
+    }
+
+    static func isValidReplyAddr(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: { $0.isWhitespace }) else { return false }
+        if HandoffValidation.isValidReceiverAddr(trimmed) {
+            return true
+        }
+        // Also accept bracketed IPv6 `[host]:port` for wire parity with Android.
+        guard trimmed.hasPrefix("["), let close = trimmed.range(of: "]:") else { return false }
+        let host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close.lowerBound])
+        let portText = String(trimmed[close.upperBound...])
+        guard !host.isEmpty,
+              let port = UInt32(portText), (1...65535).contains(port),
+              portText.count <= 5, !portText.hasPrefix("0") else {
+            return false
+        }
+        return true
+    }
+
+    static func isRoutableReplyAddr(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isValidReplyAddr(trimmed) else { return false }
+        let host: String
+        if trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") {
+            host = String(trimmed[trimmed.index(after: trimmed.startIndex)..<close]).lowercased()
+        } else if let colon = trimmed.lastIndex(of: ":") {
+            host = String(trimmed[..<colon]).lowercased()
+        } else {
+            return false
+        }
+        if host.isEmpty || host == "127.0.0.1" || host == "localhost" || host == "::1" {
+            return false
+        }
+        if host == "0.0.0.0" || host == "::" || host.hasPrefix("fe80:") {
+            return false
+        }
+        return true
     }
 
     static func sanitize(_ raw: String, fallback: String) -> String {
@@ -410,6 +460,8 @@ struct StudioDescriptor: Sendable, Equatable {
         var from: String?
         var rev: UInt64?
         var evid: String?
+        var seenReplyAddr = false
+        var replyAddr: String?
 
         for f in features {
             guard let eq = f.firstIndex(of: "=") else { continue }
@@ -439,6 +491,13 @@ struct StudioDescriptor: Sendable, Equatable {
             case "evid":
                 if evid != nil { return nil }
                 evid = value
+            case "reply_addr":
+                if seenReplyAddr { return nil }
+                seenReplyAddr = true
+                let clean = Self.sanitize(value, fallback: "")
+                if Self.isValidReplyAddr(clean) {
+                    replyAddr = clean
+                }
             default: break
             }
         }
@@ -459,7 +518,8 @@ struct StudioDescriptor: Sendable, Equatable {
             docId: dId,
             from: fName,
             rev: r,
-            evidenceClass: e
+            evidenceClass: e,
+            replyAddr: replyAddr
         )
     }
 }

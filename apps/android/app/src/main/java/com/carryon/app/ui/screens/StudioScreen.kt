@@ -67,6 +67,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -126,6 +127,7 @@ import com.carryon.app.studio.StudioTool
 import com.carryon.app.studio.StudioToolKind
 import com.carryon.app.studio.StudioTransferPhase
 import com.carryon.app.studio.StudioTransferReceipt
+import com.carryon.app.studio.StudioTrustedPeer
 import com.carryon.app.studio.StudioUiState
 import com.carryon.app.studio.StudioValidation
 import com.carryon.app.ui.AppGraph
@@ -178,7 +180,10 @@ fun StudioRoute(onPair: () -> Unit) {
         onUpdateTitle = runner::updateTitle,
         onUpdateNote = runner::updateNote,
         onSelectPeer = runner::selectPeer,
-        onUpdateManualPeer = runner::updateManualPeer,
+        onUpdateManualPeer = { addr, pin -> runner.updateManualPeer(addr, pin) },
+        onUpdateManualPeerNamed = { addr, pin, name -> runner.updateManualPeer(addr, pin, name) },
+        onSelectRememberedPeer = runner::selectRememberedPeer,
+        onRefreshPeers = runner::refreshDiscovery,
         onContinueOnPeer = {
             val addr = state.effectiveTargetAddr
             if (addr != null) {
@@ -217,6 +222,9 @@ fun StudioContent(
     onPair: () -> Unit = {},
     onDismissToast: () -> Unit = {},
     onDismissError: () -> Unit = {},
+    onSelectRememberedPeer: (addr: String, name: String) -> Unit = { _, _ -> },
+    onRefreshPeers: () -> Unit = {},
+    onUpdateManualPeerNamed: ((addr: String, pin: String, name: String) -> Unit)? = null,
 ) {
     val relay = LocalRelayColors.current
     val haptics = LocalHapticFeedback.current
@@ -413,23 +421,41 @@ fun StudioContent(
     }
 
     if (showPeerDialog) {
-        PeerPickerDialog(
-            state = state,
-            relay = relay,
-            onSelectPeer = { id ->
-                onSelectPeer(id)
-                showPeerDialog = false
-            },
-            onSaveManual = { addr, pin ->
-                onUpdateManualPeer(addr, pin)
-                showPeerDialog = false
-            },
-            onPair = {
-                showPeerDialog = false
-                onPair()
-            },
-            onDismiss = { showPeerDialog = false },
-        )
+        val peerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showPeerDialog = false },
+            sheetState = peerSheetState,
+            containerColor = relay.surround,
+            contentColor = relay.inkPrimary,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            PeerPickerSheetContent(
+                state = state,
+                relay = relay,
+                onSelectPeer = { id ->
+                    onSelectPeer(id)
+                    showPeerDialog = false
+                },
+                onSelectRememberedPeer = { addr, name ->
+                    onSelectRememberedPeer(addr, name)
+                    showPeerDialog = false
+                },
+                onRefreshPeers = onRefreshPeers,
+                onSaveManual = { addr, pin, preferredName ->
+                    if (onUpdateManualPeerNamed != null) {
+                        onUpdateManualPeerNamed(addr, pin, preferredName)
+                    } else {
+                        onUpdateManualPeer(addr, pin)
+                    }
+                    showPeerDialog = false
+                },
+                onPair = {
+                    showPeerDialog = false
+                    onPair()
+                },
+                onDismiss = { showPeerDialog = false },
+            )
+        }
     }
 
     if (showTransferSheet) {
@@ -609,14 +635,8 @@ private fun StudioTopBar(
             Spacer(Modifier.weight(1f))
 
             // Peer selector capsule
-            val activePeer = state.selectedPeer
             val hasTarget = state.effectiveTargetAddr != null
-            val peerLabel = when {
-                state.manualAddr.isNotBlank() ->
-                    StudioValidation.extractHostLabel(state.manualAddr).ifEmpty { state.manualAddr.trim() }
-                activePeer != null -> activePeer.name
-                else -> "Choose Mac"
-            }
+            val peerLabel = if (hasTarget) state.effectiveTargetName else "Choose Mac"
             Surface(
                 shape = CircleShape,
                 color = relay.elevatedSheet,
@@ -1580,139 +1600,363 @@ private fun StickyNoteDialog(
 }
 
 @Composable
-private fun PeerPickerDialog(
+private fun PeerPickerSheetContent(
     state: StudioUiState,
     relay: RelayColors,
     onSelectPeer: (String?) -> Unit,
-    onSaveManual: (addr: String, pin: String) -> Unit,
+    onSelectRememberedPeer: (addr: String, name: String) -> Unit,
+    onRefreshPeers: () -> Unit,
+    onSaveManual: (addr: String, pin: String, preferredName: String) -> Unit,
     onPair: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var addr by remember(state.manualAddr) { mutableStateOf(state.manualAddr) }
+    val isPaired = state.trustedPeerCount > 0
+    var addr by remember(state.manualAddr, state.lastPeerAddr) {
+        mutableStateOf(state.manualAddr.ifBlank { state.lastPeerAddr })
+    }
     var pin by remember(state.manualPin) { mutableStateOf(state.manualPin) }
+    var showPinField by remember(isPaired, state.manualPin) {
+        mutableStateOf(!isPaired || state.manualPin.isNotBlank())
+    }
+    var selectedTrustedName by remember(state.trustedPeers) {
+        mutableStateOf(
+            if (state.trustedPeers.size == 1) state.trustedPeers[0].name else "",
+        )
+    }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = relay.elevatedSheet,
-        shape = RoundedCornerShape(24.dp),
-        title = { Text("Continue On", color = relay.inkPrimary) },
-        text = {
-            Column(
+    val cleanAddr = addr.trim()
+    val addrValid = StudioValidation.isValidDialAddress(cleanAddr)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(Space.m),
+    ) {
+        // Header: "Choose a Mac" + Refresh pill
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Choose a Mac",
+                style = MaterialTheme.typography.titleLarge,
+                color = relay.inkPrimary,
+            )
+            Surface(
+                shape = CircleShape,
+                color = relay.elevatedSheet,
+                border = BorderStroke(0.5.dp, relay.hairline),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button, onClick = onRefreshPeers),
             ) {
-                if (state.nearbyPeers.isNotEmpty()) {
-                    Text(
-                        text = "Nearby on Wi-Fi",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = relay.inkSecondary,
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Refresh nearby devices",
+                        tint = relay.accent,
+                        modifier = Modifier.size(15.dp),
                     )
-                    state.nearbyPeers.forEach { peer: StudioPeerOption ->
-                        val selected = state.manualAddr.isBlank() && state.selectedPeer?.id == peer.id
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) relay.accent.copy(alpha = 0.12f) else relay.secondarySurface,
-                            border = BorderStroke(
-                                0.5.dp,
-                                if (selected) relay.accent.copy(alpha = 0.4f) else relay.hairline,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onSelectPeer(peer.id) },
+                    Text(
+                        text = "Refresh",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = relay.accent,
+                    )
+                }
+            }
+        }
+
+        // 1. Nearby discovered Macs on Wi-Fi
+        Text(
+            text = "Nearby on Wi-Fi",
+            style = MaterialTheme.typography.labelMedium,
+            color = relay.inkSecondary,
+        )
+        if (state.nearbyPeers.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.nearbyPeers.forEach { peer: StudioPeerOption ->
+                    val selected = state.manualAddr.isBlank() && state.selectedPeer?.id == peer.id
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) relay.accent.copy(alpha = 0.12f) else relay.elevatedSheet,
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (selected) relay.accent.copy(alpha = 0.45f) else relay.hairline,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button) { onSelectPeer(peer.id) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Devices,
-                                    contentDescription = null,
-                                    tint = if (selected) relay.accent else relay.inkSecondary,
-                                    modifier = Modifier.size(18.dp),
+                            Icon(
+                                imageVector = Icons.Outlined.Devices,
+                                contentDescription = null,
+                                tint = if (selected) relay.accent else relay.inkSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = peer.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = relay.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        text = peer.name,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        color = relay.inkPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = peer.address,
-                                        style = ConsoleTextStyle,
-                                        color = relay.inkSecondary,
-                                    )
-                                }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = relay.accent,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
+                                Text(
+                                    text = peer.address,
+                                    style = ConsoleTextStyle,
+                                    color = relay.inkSecondary,
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = relay.accent,
+                                    modifier = Modifier.size(19.dp),
+                                )
                             }
                         }
                     }
-                    HorizontalDivider(thickness = 0.5.dp, color = relay.hairline)
-                } else {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                }
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = relay.elevatedSheet,
+                border = BorderStroke(0.5.dp, relay.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (state.isBrowsing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = relay.accent,
+                            strokeWidth = 2.dp,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.Wifi,
+                            contentDescription = null,
+                            tint = relay.inkSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    Text(
+                        text = if (state.isBrowsing) {
+                            "Looking for your Mac on Wi-Fi… Open Carry-On on your Mac, or enter its address below."
+                        } else {
+                            "No Macs spotted yet. Tap Refresh or enter your Mac's address below."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = relay.inkSecondary,
+                    )
+                }
+            }
+        }
+
+        // 2. Trusted (paired) devices — one-tap if address known, else prefill name & enter IP:port once
+        if (state.trustedPeers.isNotEmpty()) {
+            Text(
+                text = "Paired Devices",
+                style = MaterialTheme.typography.labelMedium,
+                color = relay.inkSecondary,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.trustedPeers.forEach { trusted: StudioTrustedPeer ->
+                    val known = trusted.knownAddr
+                    val isSelected = known != null && state.effectiveTargetAddr == known
+                    val isPrefilled = known == null && selectedTrustedName == trusted.name
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isSelected || isPrefilled) relay.accent.copy(alpha = 0.10f) else relay.elevatedSheet,
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (isSelected || isPrefilled) relay.accent.copy(alpha = 0.40f) else relay.hairline,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(role = Role.Button) {
+                                if (known != null) {
+                                    onSelectRememberedPeer(known, trusted.name)
+                                } else {
+                                    selectedTrustedName = trusted.name
+                                }
+                            },
                     ) {
-                        Icon(Icons.Outlined.Wifi, contentDescription = null, tint = relay.inkSecondary, modifier = Modifier.size(18.dp))
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Devices,
+                                contentDescription = null,
+                                tint = if (isSelected) relay.accent else relay.emerald,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = trusted.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = relay.inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = known ?: "Paired · Enter its Studio IP:port below (no PIN needed)",
+                                    style = if (known != null) ConsoleTextStyle else MaterialTheme.typography.bodySmall,
+                                    color = relay.inkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = relay.accent,
+                                    modifier = Modifier.size(19.dp),
+                                )
+                            } else {
+                                StatusChip(
+                                    text = if (known != null) "Ready" else "Paired",
+                                    tone = Tone.Success,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HorizontalDivider(thickness = 0.5.dp, color = relay.hairline)
+
+        // 3. Direct Mac address (IP:port) — no PIN needed when already paired!
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = if (selectedTrustedName.isNotBlank()) {
+                    "Address for $selectedTrustedName"
+                } else {
+                    "Mac Address (IP:port)"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                color = relay.inkSecondary,
+            )
+            OutlinedTextField(
+                value = addr,
+                onValueChange = { addr = it },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                label = { Text("IP:port (e.g. 192.168.1.20:48961)") },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (isPaired) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Already paired — no PIN needed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = relay.emerald,
+                    )
+                    TextButton(onClick = { showPinField = !showPinField }) {
                         Text(
-                            text = "No Macs spotted yet. Open Carry-On on your Mac, or enter its address below.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = if (showPinField) "Hide PIN" else "Use custom PIN",
+                            style = MaterialTheme.typography.labelSmall,
                             color = relay.inkSecondary,
                         )
                     }
                 }
-
-                Text(
-                    text = "Manual address",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = relay.inkSecondary,
-                )
-                OutlinedTextField(
-                    value = addr,
-                    onValueChange = { addr = it },
-                    singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    label = { Text("IP:Port (e.g. 192.168.1.20:48961)") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            }
+            if (showPinField) {
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it },
                     singleLine = true,
-                    shape = RoundedCornerShape(10.dp),
-                    label = { Text("Device ID (optional if paired)") },
+                    shape = RoundedCornerShape(12.dp),
+                    label = {
+                        Text(if (isPaired) "Device PIN (optional — paired trust used if blank)" else "Device PIN (64-char hex)")
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        }
 
-                TextButton(onClick = onPair) {
-                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, tint = relay.accent, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Scan QR to pair a new Mac", color = relay.accent)
-                }
+        // Primary Vermilion "Use This Mac" capsule
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clip(CircleShape)
+                .clickable(
+                    enabled = addrValid,
+                    role = Role.Button,
+                    onClick = {
+                        val effectivePin = if (showPinField) pin.trim() else ""
+                        onSaveManual(cleanAddr, effectivePin, selectedTrustedName)
+                    },
+                ),
+            shape = CircleShape,
+            color = if (addrValid) relay.accent else relay.tintedPill,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = if (selectedTrustedName.isNotBlank()) "Use $selectedTrustedName" else "Use This Mac",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (addrValid) Color.White else relay.inkSecondary,
+                )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onSaveManual(addr, pin) }) {
-                Text("Save", color = relay.accent, fontWeight = FontWeight.SemiBold)
+        }
+
+        // Secondary actions row: Scan QR + Close
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onPair) {
+                Icon(
+                    imageVector = Icons.Outlined.QrCodeScanner,
+                    contentDescription = null,
+                    tint = relay.accent,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (isPaired) "Pair another Mac" else "Scan QR to pair a Mac",
+                    color = relay.accent,
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = relay.inkSecondary) }
-        },
-    )
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = relay.inkSecondary)
+            }
+        }
+    }
 }
 
 /* ---- Pure hex color parser (JVM + Robolectric safe) ---------------------- */

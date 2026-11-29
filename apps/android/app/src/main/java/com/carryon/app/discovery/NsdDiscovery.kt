@@ -33,6 +33,7 @@ package com.carryon.app.discovery
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -117,6 +118,11 @@ class NsdDiscovery(private val context: Context) {
 
     private val nsd: NsdManager? =
         (context.applicationContext ?: context).getSystemService(Context.NSD_SERVICE) as? NsdManager
+
+    private val wifiManager: WifiManager? =
+        (context.applicationContext ?: context).getSystemService(Context.WIFI_SERVICE) as? WifiManager
+
+    private var multicastLock: WifiManager.MulticastLock? = null
 
     private val _state = MutableStateFlow(DiscoveryState())
     val state: StateFlow<DiscoveryState> = _state.asStateFlow()
@@ -217,33 +223,48 @@ class NsdDiscovery(private val context: Context) {
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                val isCurrent = synchronized(nsdLock) { regListener === this }
+                if (!isCurrent) return
                 _state.update {
                     it.copy(advertising = true, advertisedName = serviceInfo.serviceName)
                 }
             }
 
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                synchronized(nsdLock) {
+                val wasCurrent = synchronized(nsdLock) {
                     if (regListener === this) {
                         regListener = null
                         advertisedPort = null
+                        true
+                    } else {
+                        false
                     }
                 }
-                _state.update { it.copy(advertising = false, lastError = "register failed (code $errorCode)") }
+                if (wasCurrent) {
+                    _state.update { it.copy(advertising = false, lastError = "register failed (code $errorCode)") }
+                }
             }
 
             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
-                synchronized(nsdLock) {
+                val wasCurrent = synchronized(nsdLock) {
                     if (regListener === this) {
                         regListener = null
                         advertisedPort = null
+                        true
+                    } else {
+                        false
                     }
                 }
-                _state.update { it.copy(advertising = false, advertisedName = "") }
+                if (wasCurrent) {
+                    _state.update { it.copy(advertising = false, advertisedName = "") }
+                }
             }
 
             override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-                _state.update { it.copy(lastError = "unregister failed (code $errorCode)") }
+                val isCurrent = synchronized(nsdLock) { regListener === this }
+                if (isCurrent) {
+                    _state.update { it.copy(lastError = "unregister failed (code $errorCode)") }
+                }
             }
         }
         regListener = listener
@@ -300,28 +321,44 @@ class NsdDiscovery(private val context: Context) {
                 return
             }
             browseStartedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+            acquireMulticastLockLocked()
             _state.update { it.copy(browsing = true, firstPeerLatencyMs = null) }
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(serviceType: String) {
-                    _state.update { it.copy(browsing = true) }
+                    val isCurrent = synchronized(nsdLock) { discListener === this }
+                    if (isCurrent) {
+                        _state.update { it.copy(browsing = true) }
+                    }
                 }
 
                 override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                    synchronized(nsdLock) {
-                        if (discListener === this) discListener = null
+                    val wasCurrent = synchronized(nsdLock) {
+                        if (discListener === this) {
+                            discListener = null
+                            releaseMulticastLockLocked()
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    _state.update {
-                        it.copy(browsing = false, lastError = "browse start failed (code $errorCode)")
+                    if (wasCurrent) {
+                        _state.update {
+                            it.copy(browsing = false, lastError = "browse start failed (code $errorCode)")
+                        }
                     }
                 }
 
                 override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                    val isCurrent = synchronized(nsdLock) { discListener === this }
+                    if (!isCurrent) return
                     if (!serviceInfo.serviceType.contains(CARRYON_SERVICE_TYPE)) return
                     if (isSelfServiceName(serviceInfo.serviceName)) return
                     resolveDiscoveredService(manager, serviceInfo)
                 }
 
                 override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                    val isCurrent = synchronized(nsdLock) { discListener === this }
+                    if (!isCurrent) return
                     unregisterServiceCallback(manager, serviceInfo.serviceName)
                     _state.update { st ->
                         st.copy(peers = st.peers.filter { it.serviceName != serviceInfo.serviceName })
@@ -329,24 +366,53 @@ class NsdDiscovery(private val context: Context) {
                 }
 
                 override fun onDiscoveryStopped(serviceType: String) {
-                    synchronized(nsdLock) {
-                        if (discListener === this) discListener = null
+                    val wasCurrent = synchronized(nsdLock) {
+                        if (discListener === this) {
+                            discListener = null
+                            releaseMulticastLockLocked()
+                            true
+                        } else {
+                            false
+                        }
                     }
-                    _state.update { it.copy(browsing = false) }
+                    if (wasCurrent) {
+                        _state.update { it.copy(browsing = false) }
+                    }
                 }
 
                 override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                    _state.update { it.copy(lastError = "browse stop failed (code $errorCode)") }
+                    val isCurrent = synchronized(nsdLock) { discListener === this }
+                    if (isCurrent) {
+                        _state.update { it.copy(lastError = "browse stop failed (code $errorCode)") }
+                    }
                 }
             }
             discListener = listener
             try {
                 manager.discoverServices("$CARRYON_SERVICE_TYPE.", NsdManager.PROTOCOL_DNS_SD, listener)
             } catch (e: IllegalArgumentException) {
+                releaseMulticastLockLocked()
                 _state.update { it.copy(browsing = false, lastError = "browse rejected: ${e.message}") }
                 discListener = null
             }
         }
+    }
+
+    /**
+     * Force a fresh mDNS browse cycle (user-triggered "Refresh" in the peer picker).
+     * Tears down the current NSD listener cleanly and starts a fresh browse immediately.
+     */
+    @Suppress("DEPRECATION")
+    fun restartBrowse(owner: String = DEFAULT_OWNER) {
+        val manager = nsd ?: run {
+            _state.update { it.copy(lastError = "NSD unavailable on this device") }
+            return
+        }
+        synchronized(nsdLock) {
+            browseOwners.add(owner)
+            tearDownBrowseLocked(manager)
+        }
+        startBrowse(owner)
     }
 
     /** Stop browsing for [owner]; tears down NSD discovery only when no owners remain. */
@@ -461,8 +527,11 @@ class NsdDiscovery(private val context: Context) {
         val (target, attempt) = next
         val freshListener = object : NsdManager.ResolveListener {
             override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
-                if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE && attempt < MAX_RESOLVE_RETRIES) {
-                    mainHandler.postDelayed({ enqueueLegacyResolve(manager, info, attempt + 1) }, 250L)
+                val transient = errorCode == NsdManager.FAILURE_ALREADY_ACTIVE ||
+                    errorCode == NsdManager.FAILURE_INTERNAL_ERROR
+                if (transient && attempt < MAX_RESOLVE_RETRIES) {
+                    val backoffMs = 250L * (attempt + 1)
+                    mainHandler.postDelayed({ enqueueLegacyResolve(manager, info, attempt + 1) }, backoffMs)
                 } else {
                     val why = "${info.serviceName}: resolve failed (code $errorCode)"
                     _state.update { st ->
@@ -476,9 +545,36 @@ class NsdDiscovery(private val context: Context) {
             }
 
             override fun onServiceResolved(info: NsdServiceInfo) {
-                val addrs = listOfNotNull(info.host)
-                handleResolvedService(info, addrs)
+                val primaryHost = info.host
+                val primaryAddrs = listOfNotNull(primaryHost)
+                if (NsdAddressPicker.pickBestHost(primaryAddrs) != null) {
+                    handleResolvedService(info, primaryAddrs)
+                    synchronized(nsdLock) { drainNextLegacyResolveLocked(manager) }
+                    return
+                }
+                // Pre-API-34 NsdServiceInfo only returns a single `host`, which can
+                // occasionally be an IPv6 link-local `fe80::` or `0.0.0.0` before the
+                // IPv4 A record arrives. Drain the queue immediately, then attempt a
+                // hostname lookup + delayed re-resolve off the NSD callback thread.
                 synchronized(nsdLock) { drainNextLegacyResolveLocked(manager) }
+                callbackExecutor.execute {
+                    val allAddrs = ArrayList<InetAddress>(primaryAddrs)
+                    val hostName = primaryHost?.hostName?.takeIf {
+                        it.isNotBlank() && it != primaryHost.hostAddress
+                    }
+                    if (hostName != null) {
+                        runCatching { InetAddress.getAllByName(hostName).toList() }
+                            .getOrNull()
+                            ?.let { allAddrs.addAll(it) }
+                    }
+                    val accepted = handleResolvedService(info, allAddrs)
+                    if (!accepted && attempt < MAX_RESOLVE_RETRIES) {
+                        mainHandler.postDelayed(
+                            { enqueueLegacyResolve(manager, target, attempt + 1) },
+                            600L * (attempt + 1),
+                        )
+                    }
+                }
             }
         }
         try {
@@ -489,29 +585,29 @@ class NsdDiscovery(private val context: Context) {
         }
     }
 
-    private fun handleResolvedService(info: NsdServiceInfo, addresses: List<InetAddress>) {
+    private fun handleResolvedService(info: NsdServiceInfo, addresses: List<InetAddress>): Boolean {
         // ---- ENGINE owns the received TXT contract (§18.3 fail-closed) ---
         // ALL attributes go in (foreign keys included); the engine reports
         // what it ignored. A malformed record throws E_PLATFORM_DISCOVERY
         // and the peer is DROPPED, never repaired.
-        val svcName = info.serviceName?.takeIf { it.isNotBlank() } ?: return
+        val svcName = info.serviceName?.takeIf { it.isNotBlank() } ?: return false
         val now = android.os.SystemClock.elapsedRealtime()
         val pairs = NsdTxtPairs.fromAttributes(info.attributes)
         val peer: DiscoveredPeer = try {
             val (txt, ignored) = DiscoveryContract.validate(pairs)
             if (txt.instanceId == instanceId || isSelfServiceName(svcName)) {
-                return // never surface self
+                return true // self filtered intentionally; never retry
             }
             if (txt.protocolMajor != abiVersion().major) {
                 reject("$svcName: pm=${txt.protocolMajor} != our ${abiVersion().major}")
-                return
+                return true
             }
             val bestHost = NsdAddressPicker.pickBestHost(addresses)
             if (bestHost == null) {
                 // On API 34+, AAAA link-local often arrives before the IPv4 A record;
                 // ignore link-local-only snapshots without clobbering a known IPv4 peer.
                 reject("$svcName: awaiting routable IPv4 address")
-                return
+                return false
             }
             val resolvedPort = info.port.takeIf { it in 1..65535 }
                 ?: txt.connectionHint.toIntOrNull()?.takeIf { it in 1..65535 }
@@ -529,7 +625,7 @@ class NsdDiscovery(private val context: Context) {
             )
         } catch (e: CoreException) {
             reject("$svcName: ${Err.name(e.code)} ${e.message}")
-            return
+            return true
         }
 
         _state.update { st ->
@@ -548,6 +644,28 @@ class NsdDiscovery(private val context: Context) {
             }
             next
         }
+        return true
+    }
+
+    private fun acquireMulticastLockLocked() {
+        runCatching {
+            if (multicastLock == null) {
+                multicastLock = wifiManager?.createMulticastLock("carryon-nsd")?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            if (multicastLock?.isHeld == false) {
+                multicastLock?.acquire()
+            }
+        }
+    }
+
+    private fun releaseMulticastLockLocked() {
+        runCatching {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+        }
     }
 
     private fun reject(why: String) {
@@ -560,6 +678,7 @@ class NsdDiscovery(private val context: Context) {
             runCatching { manager.stopServiceDiscovery(it) }
             discListener = null
         }
+        releaseMulticastLockLocked()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             for (cb in infoCallbacks.values) {
                 (cb as? NsdManager.ServiceInfoCallback)?.let {
@@ -593,7 +712,7 @@ class NsdDiscovery(private val context: Context) {
 
     companion object {
         private const val DEFAULT_OWNER = "default"
-        private const val MAX_RESOLVE_RETRIES = 2
+        private const val MAX_RESOLVE_RETRIES = 3
     }
 }
 

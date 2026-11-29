@@ -288,4 +288,97 @@ class StudioModelsTest {
         assertEquals("192.168.1.20", StudioValidation.extractHostLabel("192.168.1.20:48961"))
         assertEquals("2001:db8::1", StudioValidation.extractHostLabel("[2001:db8::1]:48961"))
     }
+
+    // ---- reply_addr backward-compatible continuity ----
+
+    @Test
+    fun descriptor_replyAddr_roundTripsAndIsBackwardCompatible() {
+        val withReply = sampleDescriptor().copy(replyAddr = "192.168.1.20:54321")
+        val features = withReply.features()
+        assertTrue(features.contains("reply_addr=192.168.1.20:54321"))
+        val parsed = StudioDescriptor.parse(features)
+        assertEquals(withReply, parsed)
+        assertEquals("192.168.1.20:54321", parsed?.replyAddr)
+
+        // Older sender omitting reply_addr still parses with null replyAddr.
+        val withoutReply = sampleDescriptor()
+        assertFalse(withoutReply.features().any { it.startsWith("reply_addr=") })
+        assertNull(StudioDescriptor.parse(withoutReply.features())?.replyAddr)
+
+        // Duplicate reply_addr fails closed.
+        assertNull(StudioDescriptor.parse(features + "reply_addr=192.168.1.21:54321"))
+
+        // Non-dialable reply_addr value is ignored (null) without rejecting the canvas.
+        val badReplyFeatures = withoutReply.features() + "reply_addr=not-a-valid-addr"
+        val parsedBadReply = StudioDescriptor.parse(badReplyFeatures)
+        assertNotNull(parsedBadReply)
+        assertNull(parsedBadReply?.replyAddr)
+    }
+
+    @Test
+    fun validation_dialAndRoutableReplyAddr_checks() {
+        assertTrue(StudioValidation.isValidDialAddress("192.168.1.20:54321"))
+        assertTrue(StudioValidation.isValidDialAddress("127.0.0.1:54321"))
+        assertTrue(StudioValidation.isValidDialAddress("[2001:db8::1]:54321"))
+        assertFalse(StudioValidation.isValidDialAddress(""))
+        assertFalse(StudioValidation.isValidDialAddress("192.168.1.20"))
+        assertFalse(StudioValidation.isValidDialAddress("192.168.1.20:0"))
+        assertFalse(StudioValidation.isValidDialAddress("192.168.1.20:70000"))
+        assertFalse(StudioValidation.isValidDialAddress("fe80::1:54321"))
+
+        assertTrue(StudioValidation.isRoutableReplyAddr("192.168.1.20:54321"))
+        assertFalse(StudioValidation.isRoutableReplyAddr("127.0.0.1:54321"))
+        assertFalse(StudioValidation.isRoutableReplyAddr("localhost:54321"))
+        assertFalse(StudioValidation.isRoutableReplyAddr("0.0.0.0:54321"))
+        assertFalse(StudioValidation.isRoutableReplyAddr("[::1]:54321"))
+        assertFalse(StudioValidation.isRoutableReplyAddr("[fe80::1234]:54321"))
+    }
+
+    // ---- StudioUiState peer auto-selection, lastPeerAddr fallback, paired manual IP ----
+
+    @Test
+    fun uiState_autoSelectsDesktopOrPairedPeer_whenSelectionNullOrStale() {
+        val phone = StudioPeerOption("p1", "Phone (1111)", "192.168.1.30:50001", "mobile", isTrusted = false)
+        val mac = StudioPeerOption("m1", "Mac (2222)", "192.168.1.20:54321", "desktop", isTrusted = true)
+        val state = StudioUiState(
+            trustedPeerCount = 1,
+            trustedPeers = listOf(StudioTrustedPeer(name = "MacBook Pro", shortPin = "abcdef123456…")),
+            nearbyPeers = listOf(phone, mac),
+            selectedPeerId = "stale-id",
+        )
+        assertEquals("m1", state.selectedPeer?.id)
+        assertEquals("192.168.1.20:54321", state.effectiveTargetAddr)
+        assertEquals("Mac (2222)", state.effectiveTargetName)
+        assertTrue(state.canSend)
+    }
+
+    @Test
+    fun uiState_fallsBackToLastPeerAddr_whenDiscoveryEmpty() {
+        val state = StudioUiState(
+            trustedPeerCount = 1,
+            trustedPeers = listOf(StudioTrustedPeer(name = "MacBook Pro", shortPin = "abcdef123456…", knownAddr = "192.168.1.20:54321")),
+            nearbyPeers = emptyList(),
+            lastPeerName = "MacBook Pro",
+            lastPeerAddr = "192.168.1.20:54321",
+        )
+        assertEquals("192.168.1.20:54321", state.effectiveTargetAddr)
+        assertEquals("MacBook Pro", state.effectiveTargetName)
+        assertTrue(state.canSend)
+        assertFalse(state.needsPairingPrompt)
+    }
+
+    @Test
+    fun uiState_pairedUserManualIp_worksWithoutManualPin() {
+        val state = StudioUiState(
+            trustedPeerCount = 1,
+            trustedPeers = listOf(StudioTrustedPeer(name = "Pavel's MacBook", shortPin = "abcdef123456…")),
+            nearbyPeers = emptyList(),
+            manualAddr = "192.168.1.20:54321",
+            manualPin = "",
+        )
+        assertEquals("192.168.1.20:54321", state.effectiveTargetAddr)
+        assertEquals("Pavel's MacBook", state.effectiveTargetName)
+        assertTrue(state.canSend)
+        assertFalse(state.needsPairingPrompt)
+    }
 }

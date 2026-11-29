@@ -6,6 +6,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Needed on many Android Wi-Fi chips (e.g. Samsung) so NSD receives mDNS
+         multicast responses from nearby Macs. Normal permission (no prompt). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- Pairing (#26): the source may scan the destination's QR. Requested at
          runtime only when the user taps "Scan QR"; a camera is optional. -->
     <uses-permission android:name="android.permission.CAMERA" />

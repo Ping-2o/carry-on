@@ -31,7 +31,7 @@
 use crate::discovery::{DiscoveredPeer, Discovery, TxtRecord, SERVICE_TYPE};
 use crate::error::{NetError, Result};
 use crate::wire::PROTOCOL_MAJOR;
-use mdns_sd::{ServiceDaemon, ServiceEvent, ServiceInfo};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent, ServiceInfo};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -82,20 +82,28 @@ impl MdnsAdvertiser {
             )));
         }
         let daemon = ServiceDaemon::new().map_err(|e| net_err("daemon", e))?;
-        // Addresses follow the host's interfaces (addr_auto): the daemon keeps
-        // the record correct as networks change. Hostname is derived from the
-        // instance name — unique per advertise session, not user-identifying.
+        // Restrict announcements to IPv4 interfaces: the engine listener binds
+        // IPv4 (`0.0.0.0:0`), and emitting AAAA `fe80::` link-local records
+        // causes single-address resolvers (Android API < 34 `NsdServiceInfo.host`)
+        // to receive an unusable IPv6 address instead of the routable LAN IPv4.
+        let _ = daemon.disable_interface(IfKind::IPv6);
+        // Addresses follow the host's IPv4 interfaces (addr_auto): the daemon
+        // keeps the record correct as networks change. Passing `""` instead of
+        // `"0.0.0.0"` ensures no wildcard `0.0.0.0` A record is ever published.
+        // Hostname is derived from the instance name — unique per advertise
+        // session, not user-identifying.
         let pairs = txt.to_pairs();
-        let info = ServiceInfo::new(
+        let mut info = ServiceInfo::new(
             &browse_domain(),
             instance_name,
             &format!("{instance_name}-host.local."),
-            "0.0.0.0",
+            "",
             port,
             &pairs[..],
         )
         .map_err(|e| net_err("service info", e))?
         .enable_addr_auto();
+        info.set_interfaces(vec![IfKind::IPv4]);
         let fullname = info.get_fullname().to_string();
         daemon.register(info).map_err(|e| net_err("register", e))?;
         Ok(Self {
@@ -190,14 +198,21 @@ impl MdnsBrowser {
                         }
                         continue;
                     }
-                    // SRV target address: prefer IPv4 (the apps dial IPv4).
-                    let addr = info
+                    // SRV target address: prefer routable LAN IPv4 (skip 0.0.0.0,
+                    // loopback, and link-local when a LAN address is present).
+                    let v4_addrs: Vec<std::net::Ipv4Addr> = info
                         .get_addresses()
                         .iter()
-                        .find_map(|a| match a.to_ip_addr() {
-                            std::net::IpAddr::V4(v4) => Some(v4.to_string()),
-                            std::net::IpAddr::V6(_) => None,
-                        });
+                        .filter_map(|a| match a.to_ip_addr() {
+                            std::net::IpAddr::V4(v4) if !v4.is_unspecified() => Some(v4),
+                            _ => None,
+                        })
+                        .collect();
+                    let addr = v4_addrs
+                        .iter()
+                        .find(|v4| !v4.is_loopback() && !v4.is_link_local())
+                        .or_else(|| v4_addrs.first())
+                        .map(|v4| v4.to_string());
                     let Some(addr) = addr else {
                         let mut rej = self.rejections.lock().expect("rejections lock");
                         let why = format!("{fullname}: no resolved address yet");

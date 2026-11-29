@@ -292,6 +292,7 @@ private enum StudioEngineOps {
         usePairedTrust: Bool,
         fallbackTrustJSON: String,
         manualPin: String,
+        replyAddr: String? = nil,
         overrideIdentity: DeviceIdentity? = nil,
         overrideTrust: TrustStore? = nil
     ) throws -> StudioTransferReceipt {
@@ -358,7 +359,8 @@ private enum StudioEngineOps {
             docId: outgoingDoc.id,
             from: localDeviceName,
             rev: outgoingDoc.revision,
-            evidenceClass: evidenceClass
+            evidenceClass: evidenceClass,
+            replyAddr: replyAddr
         )
 
         let wire = try NetSession.connect(addr: trimmedAddr, identity: identity, trust: trust)
@@ -429,6 +431,7 @@ private enum StudioEngineOps {
         let document: CanvasDocument
         let receipt: StudioTransferReceipt
         let fromPeer: String
+        let replyAddr: String?
     }
 
     static func handleIncomingSession(
@@ -552,7 +555,12 @@ private enum StudioEngineOps {
             bundleJSON: bundleJSON
         )
 
-        return ReceivedStudioPayload(document: doc, receipt: receipt, fromPeer: d.from)
+        return ReceivedStudioPayload(
+            document: doc,
+            receipt: receipt,
+            fromPeer: d.from,
+            replyAddr: d.replyAddr
+        )
     }
 
     // MARK: Local Loopback Round-Trip (LOCAL evidence, §2)
@@ -968,6 +976,12 @@ final class StudioModel {
         strokeCounter = max(strokeCounter, payload.document.strokes.count + 1)
         authority = .activeWriter
         lastError = nil
+        if payload.receipt.direction == .received,
+           let reply = payload.replyAddr,
+           StudioDescriptor.isRoutableReplyAddr(reply) {
+            selectedPeerAddr = reply
+            selectedPeerName = payload.fromPeer
+        }
         recordReceipt(payload.receipt)
         onEvidence?(payload.receipt.bundleJSON)
         saveStateNow()
@@ -1205,6 +1219,8 @@ final class StudioModel {
         let snap = trustBox.snapshot()
         let docSnapshot = document
         let localName = Host.current().localizedName ?? "MacBook"
+        let currentListenAddr = listenDisplayAddr
+        let portSnapshot = listenPort
 
         isTransferring = true
         lastError = nil
@@ -1219,7 +1235,19 @@ final class StudioModel {
             }
 
             let receipt = try await Task.detached(priority: .userInitiated) {
-                try StudioEngineOps.sendCanvas(
+                let replyAddr: String? = {
+                    if StudioDescriptor.isRoutableReplyAddr(currentListenAddr) {
+                        return currentListenAddr
+                    }
+                    if portSnapshot > 0, let lanIP = PairingFlow.siteLocalIPv4() {
+                        let candidate = "\(lanIP):\(portSnapshot)"
+                        if StudioDescriptor.isRoutableReplyAddr(candidate) {
+                            return candidate
+                        }
+                    }
+                    return nil
+                }()
+                return try StudioEngineOps.sendCanvas(
                     document: docSnapshot,
                     targetAddr: targetAddr,
                     peerName: peerName,
@@ -1227,6 +1255,7 @@ final class StudioModel {
                     usePairedTrust: snap.usePairedTrust,
                     fallbackTrustJSON: snap.trustJSON,
                     manualPin: snap.manualPin,
+                    replyAddr: replyAddr,
                     overrideIdentity: sharedIdentity
                 )
             }.value

@@ -38,6 +38,7 @@ import dev.carryon.kit.ImportOutcome
 import dev.carryon.kit.Listener
 import dev.carryon.kit.Session
 import dev.carryon.kit.Trust
+import dev.carryon.kit.TrustRecord
 import dev.carryon.kit.importCut
 import dev.carryon.kit.mirrorSessionId
 import dev.carryon.kit.pairDevices
@@ -112,17 +113,26 @@ class StudioRunner(
         if (!restoredOnce.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             val saved = StudioPersistedState.loadFrom(stateFile()) ?: return@launch
-            lastPeerName = saved.lastPeerName
-            lastPeerAddr = saved.lastPeerAddr
+            if (lastPeerAddr.isBlank() && saved.lastPeerAddr.isNotBlank()) {
+                lastPeerAddr = saved.lastPeerAddr
+                lastPeerName = saved.lastPeerName
+            }
             bumpStrokeSeqPast(saved.document.strokes)
             _state.update { st ->
+                val mergedPeerAddr = st.lastPeerAddr.ifBlank { saved.lastPeerAddr }
+                val mergedPeerName = st.lastPeerName.ifBlank { saved.lastPeerName }
                 // Never overwrite edits if the user already drew or received a canvas.
                 if (st.document.strokes.isNotEmpty() || st.lastReceipt != null) {
-                    st
+                    st.copy(
+                        lastPeerAddr = mergedPeerAddr,
+                        lastPeerName = mergedPeerName,
+                    )
                 } else {
                     st.copy(
                         document = saved.document,
                         authority = saved.authority,
+                        lastPeerAddr = mergedPeerAddr,
+                        lastPeerName = mergedPeerName,
                         manualAddr = saved.manualAddr,
                         manualPin = saved.manualPin,
                     )
@@ -137,8 +147,8 @@ class StudioRunner(
     private fun schedulePersist() {
         val snap = _state.value
         val selectedPeer = snap.selectedPeer
-        val peerName = selectedPeer?.name ?: lastPeerName
-        val peerAddr = selectedPeer?.address ?: lastPeerAddr
+        val peerName = selectedPeer?.name ?: snap.lastPeerName.ifBlank { lastPeerName }
+        val peerAddr = selectedPeer?.address ?: snap.lastPeerAddr.ifBlank { lastPeerAddr }
         val persisted = StudioPersistedState(
             document = snap.document,
             authority = snap.authority,
@@ -184,7 +194,8 @@ class StudioRunner(
                     val fullPin = withContext(Dispatchers.IO) { id.pinHex() }
                     val shortPin = fullPin.take(16) + "…"
                     val deviceName = card?.deviceName ?: defaultDeviceName()
-                    val trustedCount = topology.trust.value.count { !it.revoked }
+                    val activeTrustRecords = topology.trust.value.filter { !it.revoked }
+                    val trustedCount = activeTrustRecords.size
 
                     if (listener == null) {
                         val bound = withContext(Dispatchers.IO) { Listener.bind("0.0.0.0:0") }
@@ -205,6 +216,12 @@ class StudioRunner(
                     discovery.startBrowse(owner = DISCOVERY_OWNER)
 
                     _state.update { st ->
+                        val trustedList = buildTrustedPeers(
+                            records = activeTrustRecords,
+                            nearbyPeers = st.nearbyPeers,
+                            rememberedAddr = st.lastPeerAddr.ifBlank { lastPeerAddr },
+                            rememberedName = st.lastPeerName.ifBlank { lastPeerName },
+                        )
                         st.copy(
                             listenerReady = port > 0,
                             listenAddr = listenAddr,
@@ -212,6 +229,7 @@ class StudioRunner(
                             ownFullPin = fullPin,
                             ownDeviceName = deviceName,
                             trustedPeerCount = trustedCount,
+                            trustedPeers = trustedList,
                             document = if (st.document.lastEditor == "Android") {
                                 st.document.copy(lastEditor = deviceName)
                             } else {
@@ -248,12 +266,37 @@ class StudioRunner(
         scope.launch {
             var lastTrustSig: List<Pair<String, Boolean>>? = null
             topology.trust.collect { records ->
-                val activeCount = records.count { !it.revoked }
+                val activeRecords = records.filter { !it.revoked }
+                val activeCount = activeRecords.size
                 val sig = records.map { it.pinHex to it.revoked }.sortedBy { it.first }
                 val changed = lastTrustSig != null && lastTrustSig != sig
                 lastTrustSig = sig
 
-                _state.update { it.copy(trustedPeerCount = activeCount) }
+                val trustedNames = activeRecords.map { it.deviceName }
+                _state.update { st ->
+                    val trustedList = buildTrustedPeers(
+                        records = activeRecords,
+                        nearbyPeers = st.nearbyPeers,
+                        rememberedAddr = st.lastPeerAddr.ifBlank { lastPeerAddr },
+                        rememberedName = st.lastPeerName.ifBlank { lastPeerName },
+                    )
+                    val keptSelection = st.selectedPeerId?.takeIf { id -> st.nearbyPeers.any { it.id == id } }
+                    val autoPicked = if (keptSelection == null) {
+                        StudioPeerSelection.pickPreferredPeer(
+                            nearbyPeers = st.nearbyPeers,
+                            trustedNames = trustedNames,
+                            lastPeerAddr = st.lastPeerAddr.ifBlank { lastPeerAddr },
+                            lastPeerName = st.lastPeerName.ifBlank { lastPeerName },
+                        )?.id
+                    } else {
+                        keptSelection
+                    }
+                    st.copy(
+                        trustedPeerCount = activeCount,
+                        trustedPeers = trustedList,
+                        selectedPeerId = autoPicked,
+                    )
+                }
                 if (listener != null) {
                     if (acceptLoopRunning.get()) {
                         if (changed) {
@@ -271,21 +314,22 @@ class StudioRunner(
             discovery.state.collect { d ->
                 val selfName = d.advertisedName
                 val selfId = discovery.localInstanceId
-                val trustedNames = topology.trust.value
-                    .filter { !it.revoked }
-                    .map { it.deviceName.lowercase() }
-                    .toSet()
+                val selfListenAddr = _state.value.listenAddr
+                val activeRecords = topology.trust.value.filter { !it.revoked }
+                val trustedNames = activeRecords.map { it.deviceName }
+                val trustedNamesLower = trustedNames.map { it.lowercase() }.toSet()
                 val peers = d.peers
                     .filter { p ->
                         p.host.isNotBlank() &&
                             p.port > 0 &&
                             p.serviceName != selfName &&
-                            p.instanceId != selfId
+                            p.instanceId != selfId &&
+                            (selfListenAddr.isBlank() || p.dialAddress != selfListenAddr)
                     }
                     .map { p ->
                         val addr = p.dialAddress
-                        val isTrusted = trustedNames.isNotEmpty() &&
-                            trustedNames.any { tn ->
+                        val isTrusted = trustedNamesLower.isNotEmpty() &&
+                            trustedNamesLower.any { tn ->
                                 p.serviceName.lowercase().contains(tn) || tn.contains(p.serviceName.lowercase())
                             }
                         StudioPeerOption(
@@ -293,22 +337,34 @@ class StudioRunner(
                             name = formatPeerDisplayName(p.serviceName, p.deviceClass),
                             address = addr,
                             deviceClass = p.deviceClass,
-                            isTrusted = isTrusted || topology.trust.value.any { !it.revoked },
+                            isTrusted = isTrusted || activeRecords.isNotEmpty(),
                         )
                     }
                 _state.update { st ->
                     val keptSelection = st.selectedPeerId?.takeIf { id -> peers.any { it.id == id } }
-                    val rememberedMatch = if (keptSelection == null && (lastPeerAddr.isNotBlank() || lastPeerName.isNotBlank())) {
-                        peers.firstOrNull {
-                            (lastPeerAddr.isNotBlank() && it.address == lastPeerAddr) ||
-                                (lastPeerName.isNotBlank() && it.name == lastPeerName)
-                        }?.id
+                    val rememberedAddr = st.lastPeerAddr.ifBlank { lastPeerAddr }
+                    val rememberedName = st.lastPeerName.ifBlank { lastPeerName }
+                    val preferred = if (keptSelection == null) {
+                        StudioPeerSelection.pickPreferredPeer(
+                            nearbyPeers = peers,
+                            trustedNames = trustedNames,
+                            lastPeerAddr = rememberedAddr,
+                            lastPeerName = rememberedName,
+                        )?.id
                     } else {
-                        null
+                        keptSelection
                     }
-                    st.copy(
+                    val trustedList = buildTrustedPeers(
+                        records = activeRecords,
                         nearbyPeers = peers,
-                        selectedPeerId = keptSelection ?: rememberedMatch ?: peers.firstOrNull()?.id,
+                        rememberedAddr = rememberedAddr,
+                        rememberedName = rememberedName,
+                    )
+                    st.copy(
+                        isBrowsing = d.browsing,
+                        nearbyPeers = peers,
+                        trustedPeers = trustedList,
+                        selectedPeerId = preferred,
                     )
                 }
             }
@@ -550,11 +606,36 @@ class StudioRunner(
             )
 
             bumpStrokeSeqPast(receivedDoc.strokes)
+            val incomingReplyAddr = d.replyAddr?.takeIf { StudioValidation.isRoutableReplyAddr(it) }
+            if (incomingReplyAddr != null) {
+                lastPeerName = d.from
+                lastPeerAddr = incomingReplyAddr
+                log("receiver: remembered reply_addr=$incomingReplyAddr for ${d.from}")
+            }
+            val activeRecords = topology.trust.value.filter { !it.revoked }
             _state.update { st ->
+                val nextPeerAddr = incomingReplyAddr ?: st.lastPeerAddr
+                val nextPeerName = if (incomingReplyAddr != null) d.from else st.lastPeerName
+                val matchedNearbyId = incomingReplyAddr?.let { addr ->
+                    st.nearbyPeers.firstOrNull { it.address == addr }?.id
+                }
+                val clearStaleManual = incomingReplyAddr != null &&
+                    st.manualAddr.isNotBlank() &&
+                    StudioValidation.extractHostLabel(st.manualAddr) == StudioValidation.extractHostLabel(incomingReplyAddr)
                 st.copy(
                     document = receivedDoc,
                     authority = StudioAuthority.ActiveWriter,
                     transferPhase = StudioTransferPhase.IDLE,
+                    lastPeerName = nextPeerName,
+                    lastPeerAddr = nextPeerAddr,
+                    selectedPeerId = matchedNearbyId ?: st.selectedPeerId,
+                    manualAddr = if (clearStaleManual) "" else st.manualAddr,
+                    trustedPeers = buildTrustedPeers(
+                        records = activeRecords,
+                        nearbyPeers = st.nearbyPeers,
+                        rememberedAddr = nextPeerAddr,
+                        rememberedName = nextPeerName,
+                    ),
                     lastReceipt = receipt,
                     showToast = true,
                     error = null,
@@ -595,7 +676,7 @@ class StudioRunner(
                 if (snapshot.transferPhase != StudioTransferPhase.IDLE) return@withLock
 
                 val cleanAddr = targetAddr.trim()
-                if (cleanAddr.isEmpty() || !cleanAddr.contains(':')) {
+                if (!StudioValidation.isValidDialAddress(cleanAddr)) {
                     _state.update { it.copy(error = "Select a nearby Mac or enter an IP:port address") }
                     return@withLock
                 }
@@ -643,6 +724,18 @@ class StudioRunner(
                     log("sender: connecting to $cleanAddr (${evid.uppercase()}, ${canvasBytes.size} B, sha256=${docHash.take(12)}…)")
 
                     val workDir = File(baseDir, "studio/send-${stamp()}-${workSeq.incrementAndGet()}").apply { mkdirs() }
+                    val replyAddr = withContext(Dispatchers.IO) {
+                        val existing = snapshot.listenAddr
+                        if (StudioValidation.isRoutableReplyAddr(existing)) {
+                            existing
+                        } else if (listenerPort > 0) {
+                            HandoffFlow.siteLocalIpv4()
+                                ?.let { "$it:$listenerPort" }
+                                ?.takeIf { StudioValidation.isRoutableReplyAddr(it) }
+                        } else {
+                            null
+                        }
+                    }
                     val receipt = withContext(Dispatchers.IO) {
                         Core.open(workDir.resolve("core").absolutePath).use { core ->
                             val adapterParams = JSONObject().apply {
@@ -672,6 +765,7 @@ class StudioRunner(
                                 from = localName,
                                 rev = doc.revision,
                                 evid = evid,
+                                replyAddr = replyAddr,
                             )
 
                             var sent = 0L
@@ -735,6 +829,7 @@ class StudioRunner(
 
                     lastPeerName = peerName
                     lastPeerAddr = cleanAddr
+                    val activeRecords = topology.trust.value.filter { !it.revoked }
                     _state.update { st ->
                         st.copy(
                             document = doc,
@@ -743,6 +838,14 @@ class StudioRunner(
                                 epoch = receipt.authorityEpoch,
                             ),
                             transferPhase = StudioTransferPhase.IDLE,
+                            lastPeerName = peerName,
+                            lastPeerAddr = cleanAddr,
+                            trustedPeers = buildTrustedPeers(
+                                records = activeRecords,
+                                nearbyPeers = st.nearbyPeers,
+                                rememberedAddr = cleanAddr,
+                                rememberedName = peerName,
+                            ),
                             lastReceipt = receipt,
                             showToast = true,
                             error = null,
@@ -1129,25 +1232,93 @@ class StudioRunner(
         log("studio: started fresh local canvas ($nextId)")
     }
 
+    fun refreshDiscovery() {
+        discovery.restartBrowse(DISCOVERY_OWNER)
+    }
+
     fun selectPeer(peerId: String?) {
         val picked = _state.value.nearbyPeers.firstOrNull { it.id == peerId }
         if (picked != null) {
             lastPeerName = picked.name
             lastPeerAddr = picked.address
         }
-        _state.update { it.copy(selectedPeerId = peerId, manualAddr = "") }
+        val activeRecords = topology.trust.value.filter { !it.revoked }
+        _state.update { st ->
+            val nextAddr = picked?.address ?: st.lastPeerAddr
+            val nextName = picked?.name ?: st.lastPeerName
+            st.copy(
+                selectedPeerId = peerId,
+                manualAddr = "",
+                lastPeerAddr = nextAddr,
+                lastPeerName = nextName,
+                trustedPeers = buildTrustedPeers(
+                    records = activeRecords,
+                    nearbyPeers = st.nearbyPeers,
+                    rememberedAddr = nextAddr,
+                    rememberedName = nextName,
+                ),
+            )
+        }
         schedulePersist()
     }
 
-    fun updateManualPeer(addr: String, pin: String) {
+    fun selectRememberedPeer(addr: String, name: String) {
+        val cleanAddr = addr.trim()
+        if (!StudioValidation.isValidDialAddress(cleanAddr)) return
+        val cleanName = name.trim().ifEmpty { StudioValidation.extractHostLabel(cleanAddr).ifEmpty { "Mac" } }
+        lastPeerAddr = cleanAddr
+        lastPeerName = cleanName
+        val activeRecords = topology.trust.value.filter { !it.revoked }
+        _state.update { st ->
+            val matchedNearbyId = st.nearbyPeers.firstOrNull { it.address == cleanAddr }?.id
+            st.copy(
+                selectedPeerId = matchedNearbyId ?: st.selectedPeerId,
+                manualAddr = "",
+                lastPeerAddr = cleanAddr,
+                lastPeerName = cleanName,
+                trustedPeers = buildTrustedPeers(
+                    records = activeRecords,
+                    nearbyPeers = st.nearbyPeers,
+                    rememberedAddr = cleanAddr,
+                    rememberedName = cleanName,
+                ),
+            )
+        }
+        schedulePersist()
+    }
+
+    fun updateManualPeer(addr: String, pin: String, preferredName: String = "") {
         val cleanAddr = addr.trim()
         val cleanPin = pin.trim().lowercase()
         val prevPin = _state.value.manualPin
+        val activeRecords = topology.trust.value.filter { !it.revoked }
+        val resolvedName = when {
+            preferredName.isNotBlank() -> preferredName.trim()
+            cleanAddr.isNotEmpty() && activeRecords.size == 1 && activeRecords[0].deviceName.isNotBlank() ->
+                activeRecords[0].deviceName
+            cleanAddr.isNotEmpty() -> StudioValidation.extractHostLabel(cleanAddr).ifEmpty { cleanAddr }
+            else -> ""
+        }
         if (cleanAddr.isNotEmpty()) {
             lastPeerAddr = cleanAddr
-            lastPeerName = StudioValidation.extractHostLabel(cleanAddr).ifEmpty { cleanAddr }
+            lastPeerName = resolvedName
         }
-        _state.update { it.copy(manualAddr = cleanAddr, manualPin = cleanPin) }
+        _state.update { st ->
+            val nextAddr = if (cleanAddr.isNotEmpty()) cleanAddr else st.lastPeerAddr
+            val nextName = if (cleanAddr.isNotEmpty()) resolvedName else st.lastPeerName
+            st.copy(
+                manualAddr = cleanAddr,
+                manualPin = cleanPin,
+                lastPeerAddr = nextAddr,
+                lastPeerName = nextName,
+                trustedPeers = buildTrustedPeers(
+                    records = activeRecords,
+                    nearbyPeers = st.nearbyPeers,
+                    rememberedAddr = nextAddr,
+                    rememberedName = nextName,
+                ),
+            )
+        }
         schedulePersist()
         if (listener != null) {
             if (acceptLoopRunning.get() && prevPin != cleanPin) {
@@ -1192,12 +1363,46 @@ class StudioRunner(
     private fun defaultDeviceName(): String =
         (Build.MODEL ?: "Android").take(24).ifBlank { "Android" }
 
+    private fun buildTrustedPeers(
+        records: List<TrustRecord>,
+        nearbyPeers: List<StudioPeerOption>,
+        rememberedAddr: String,
+        rememberedName: String,
+    ): List<StudioTrustedPeer> {
+        val cleanRemembered = rememberedAddr.trim().takeIf { StudioValidation.isValidDialAddress(it) }
+        val cleanRememberedName = rememberedName.trim()
+        val singleTrusted = records.size == 1
+        return records.map { r ->
+            val rName = r.deviceName.trim().ifEmpty { "Paired Mac" }
+            val rLower = rName.lowercase()
+            val matchedNearby = nearbyPeers.firstOrNull { p ->
+                val pn = p.name.lowercase()
+                pn.contains(rLower) || rLower.contains(pn)
+            }?.address
+            val matchedRemembered = when {
+                cleanRemembered == null -> null
+                cleanRememberedName.equals(rName, ignoreCase = true) -> cleanRemembered
+                cleanRememberedName.isNotBlank() &&
+                    (cleanRememberedName.lowercase().contains(rLower) || rLower.contains(cleanRememberedName.lowercase())) ->
+                    cleanRemembered
+                singleTrusted -> cleanRemembered
+                else -> null
+            }
+            StudioTrustedPeer(
+                name = rName,
+                shortPin = r.pinHex.take(12) + "…",
+                knownAddr = matchedNearby ?: matchedRemembered,
+            )
+        }
+    }
+
     private fun formatPeerDisplayName(serviceName: String, deviceClass: String): String {
         val trimmed = serviceName.trim()
         if (trimmed.isNotEmpty() && !trimmed.startsWith("carryon-")) return trimmed
+        val shortTag = trimmed.removePrefix("carryon-").ifEmpty { trimmed }
         return when (deviceClass.lowercase()) {
-            "desktop" -> "Mac ($trimmed)"
-            "mobile" -> "Phone ($trimmed)"
+            "desktop", "laptop" -> if (shortTag.isNotEmpty()) "Mac ($shortTag)" else "Mac"
+            "mobile" -> if (shortTag.isNotEmpty()) "Phone ($shortTag)" else "Phone"
             else -> trimmed.ifEmpty { "Nearby Peer" }
         }
     }

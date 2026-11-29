@@ -76,6 +76,18 @@ class NsdTxtPairsTest {
     }
 
     @Test
+    fun `address picker rejects loopback and link-local v4 and prefers site-local v4 over global v6`() {
+        val loopbackV4 = InetAddress.getByName("127.0.0.1")
+        val linkLocalV4 = InetAddress.getByName("169.254.10.20")
+        val globalV6 = InetAddress.getByName("2001:db8::42")
+        val lanV4 = InetAddress.getByName("10.0.0.15")
+
+        assertNull(NsdAddressPicker.pickBestHost(listOf(loopbackV4, linkLocalV4)))
+        assertEquals("10.0.0.15", NsdAddressPicker.pickBestHost(listOf(globalV6, loopbackV4, lanV4)))
+        assertEquals("2001:db8::42", NsdAddressPicker.pickBestHost(listOf(globalV6)))
+    }
+
+    @Test
     fun `formatHostPort brackets IPv6 and strips scope suffix`() {
         assertEquals("192.168.1.20:48961", NsdAddressPicker.formatHostPort("192.168.1.20", 48961))
         assertEquals(

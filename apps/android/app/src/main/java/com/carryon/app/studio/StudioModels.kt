@@ -293,6 +293,45 @@ object StudioValidation {
         }
     }
 
+    /** True iff [raw] is a valid `host:port` or `[ipv6]:port` dial target with port in `1..65535`. */
+    fun isValidDialAddress(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+        val host: String
+        val portText: String
+        if (trimmed.startsWith("[")) {
+            val close = trimmed.indexOf("]:")
+            if (close <= 1) return false
+            host = trimmed.substring(1, close)
+            portText = trimmed.substring(close + 2)
+        } else {
+            val colon = trimmed.lastIndexOf(':')
+            if (colon <= 0 || colon >= trimmed.lastIndex) return false
+            host = trimmed.substring(0, colon)
+            portText = trimmed.substring(colon + 1)
+            // Unbracketed IPv6 has multiple colons and is not valid for Rust ToSocketAddrs.
+            if (host.contains(':')) return false
+        }
+        if (host.isEmpty()) return false
+        if (portText.length > 5 || portText.startsWith("0")) return false
+        val port = portText.toIntOrNull() ?: return false
+        return port in 1..65535
+    }
+
+    /**
+     * True iff [raw] is a valid non-loopback, non-wildcard, non-link-local `host:port`
+     * suitable for advertising as `reply_addr` in `org.carryon.studio.v1`.
+     */
+    fun isRoutableReplyAddr(raw: String): Boolean {
+        if (!isValidDialAddress(raw)) return false
+        val host = extractHostLabel(raw).lowercase()
+        if (host.isEmpty()) return false
+        if (host == "127.0.0.1" || host == "localhost" || host == "::1") return false
+        if (host == "0.0.0.0" || host == "::") return false
+        if (host.startsWith("fe80:")) return false
+        return true
+    }
+
     /** Validate `#RRGGBB` or `#AARRGGBB` hex colors. */
     fun isValidHexColor(s: String): Boolean {
         if (!s.startsWith("#")) return false
@@ -316,18 +355,23 @@ data class StudioDescriptor(
     val from: String,
     val rev: Long,
     val evid: String,
+    val replyAddr: String? = null,
 ) {
     /** Encode as the exact `org.carryon.studio.v1` feature array. */
-    fun features(): List<String> = listOf(
-        MARKER,
-        "session=${StudioValidation.sanitizeField(session, "")}",
-        "cut=$cut",
-        "doc_hash=${docHash.lowercase()}",
-        "doc_id=${StudioValidation.sanitizeField(docId, "studio-canvas-1")}",
-        "from=${StudioValidation.sanitizeField(from, "Carry-On")}",
-        "rev=$rev",
-        "evid=$evid",
-    )
+    fun features(): List<String> = buildList {
+        add(MARKER)
+        add("session=${StudioValidation.sanitizeField(session, "")}")
+        add("cut=$cut")
+        add("doc_hash=${docHash.lowercase()}")
+        add("doc_id=${StudioValidation.sanitizeField(docId, "studio-canvas-1")}")
+        add("from=${StudioValidation.sanitizeField(from, "Carry-On")}")
+        add("rev=$rev")
+        add("evid=$evid")
+        val cleanReply = replyAddr?.let { StudioValidation.sanitizeField(it, "") }
+        if (!cleanReply.isNullOrEmpty() && StudioValidation.isValidDialAddress(cleanReply)) {
+            add("reply_addr=$cleanReply")
+        }
+    }
 
     companion object {
         const val MARKER = "org.carryon.studio.v1"
@@ -336,6 +380,9 @@ data class StudioDescriptor(
          * Parse from the negotiated features list. Fails closed (`null`) on
          * missing marker, duplicate known keys, missing fields, non-64-hex
          * `doc_hash`, negative `cut`/`rev`, or invalid `evid`.
+         *
+         * Optional `reply_addr=<host:port>` is backward-compatible: omitted by
+         * older senders (`null`), ignored by older receivers.
          */
         fun parse(features: List<String>): StudioDescriptor? {
             if (MARKER !in features) return null
@@ -346,6 +393,8 @@ data class StudioDescriptor(
             var from: String? = null
             var rev: Long? = null
             var evid: String? = null
+            var seenReplyAddr = false
+            var replyAddr: String? = null
 
             for (f in features) {
                 val eq = f.indexOf('=')
@@ -381,6 +430,12 @@ data class StudioDescriptor(
                         if (evid != null) return null
                         evid = value.trim()
                     }
+                    "reply_addr" -> {
+                        if (seenReplyAddr) return null
+                        seenReplyAddr = true
+                        val clean = StudioValidation.sanitizeField(value, "")
+                        replyAddr = clean.takeIf { StudioValidation.isValidDialAddress(it) }
+                    }
                     else -> Unit // unknown keys ignored, never interpreted (§3.8)
                 }
             }
@@ -400,6 +455,7 @@ data class StudioDescriptor(
                 from = fr,
                 rev = r,
                 evid = e,
+                replyAddr = replyAddr,
             )
         }
     }
@@ -423,6 +479,49 @@ data class StudioPeerOption(
     val deviceClass: String,
     val isTrusted: Boolean,
 )
+
+/** One trusted (paired) device surfaced to the Studio peer picker (pure Kotlin, zero JNI). */
+data class StudioTrustedPeer(
+    val name: String,
+    val shortPin: String,
+    val knownAddr: String? = null,
+)
+
+/**
+ * Pure peer-selection logic for Studio (JVM unit-testable, zero JNI).
+ * Priority: remembered address -> remembered name -> paired-device name match ->
+ * desktop/laptop class -> first discovered peer.
+ */
+object StudioPeerSelection {
+    fun pickPreferredPeer(
+        nearbyPeers: List<StudioPeerOption>,
+        trustedNames: Collection<String> = emptyList(),
+        lastPeerAddr: String = "",
+        lastPeerName: String = "",
+    ): StudioPeerOption? {
+        if (nearbyPeers.isEmpty()) return null
+        val cleanLastAddr = lastPeerAddr.trim()
+        if (cleanLastAddr.isNotEmpty()) {
+            nearbyPeers.firstOrNull { it.address == cleanLastAddr }?.let { return it }
+        }
+        val cleanLastName = lastPeerName.trim()
+        if (cleanLastName.isNotEmpty()) {
+            nearbyPeers.firstOrNull { it.name.equals(cleanLastName, ignoreCase = true) }?.let { return it }
+        }
+        val lowerTrusted = trustedNames.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (lowerTrusted.isNotEmpty()) {
+            nearbyPeers.firstOrNull { peer ->
+                val pn = peer.name.lowercase()
+                lowerTrusted.any { tn -> pn.contains(tn) || tn.contains(pn) }
+            }?.let { return it }
+        }
+        nearbyPeers.firstOrNull {
+            it.deviceClass.equals("desktop", ignoreCase = true) ||
+                it.deviceClass.equals("laptop", ignoreCase = true)
+        }?.let { return it }
+        return nearbyPeers.first()
+    }
+}
 
 /** Measured receipt from the most recent completed Studio handoff. */
 data class StudioTransferReceipt(
@@ -470,8 +569,12 @@ data class StudioUiState(
     val ownFullPin: String = "",
     val ownDeviceName: String = "Android",
     val trustedPeerCount: Int = 0,
+    val trustedPeers: List<StudioTrustedPeer> = emptyList(),
     val nearbyPeers: List<StudioPeerOption> = emptyList(),
     val selectedPeerId: String? = null,
+    val lastPeerName: String = "",
+    val lastPeerAddr: String = "",
+    val isBrowsing: Boolean = false,
     val manualAddr: String = "",
     val manualPin: String = "",
     val lastReceipt: StudioTransferReceipt? = null,
@@ -482,16 +585,46 @@ data class StudioUiState(
     val isReadOnly: Boolean get() = authority is StudioAuthority.ReadOnly
 
     val selectedPeer: StudioPeerOption?
-        get() = nearbyPeers.firstOrNull { it.id == selectedPeerId } ?: nearbyPeers.firstOrNull()
+        get() = nearbyPeers.firstOrNull { it.id == selectedPeerId }
+            ?: StudioPeerSelection.pickPreferredPeer(
+                nearbyPeers = nearbyPeers,
+                trustedNames = trustedPeers.map { it.name },
+                lastPeerAddr = lastPeerAddr,
+                lastPeerName = lastPeerName,
+            )
 
     val effectiveTargetAddr: String?
-        get() = manualAddr.trim().takeIf { it.isNotEmpty() } ?: selectedPeer?.address?.takeIf { it.isNotEmpty() }
+        get() {
+            val manual = manualAddr.trim()
+            if (StudioValidation.isValidDialAddress(manual)) return manual
+            val live = selectedPeer?.address?.trim()
+            if (!live.isNullOrEmpty() && StudioValidation.isValidDialAddress(live)) return live
+            val remembered = lastPeerAddr.trim()
+            if (StudioValidation.isValidDialAddress(remembered)) return remembered
+            return null
+        }
 
     val effectiveTargetName: String
-        get() = when {
-            manualAddr.trim().isNotEmpty() -> StudioValidation.extractHostLabel(manualAddr).ifEmpty { manualAddr.trim() }
-            else -> selectedPeer?.name ?: "Mac"
+        get() {
+            val manual = manualAddr.trim()
+            if (StudioValidation.isValidDialAddress(manual)) {
+                nearbyPeers.firstOrNull { it.address == manual }?.let { return it.name }
+                if (lastPeerAddr.trim() == manual && lastPeerName.isNotBlank()) return lastPeerName
+                if (trustedPeers.size == 1 && trustedPeers[0].name.isNotBlank()) return trustedPeers[0].name
+                return StudioValidation.extractHostLabel(manual).ifEmpty { manual }
+            }
+            selectedPeer?.let { return it.name }
+            val remembered = lastPeerAddr.trim()
+            if (StudioValidation.isValidDialAddress(remembered)) {
+                return lastPeerName.ifBlank {
+                    StudioValidation.extractHostLabel(remembered).ifEmpty { "Mac" }
+                }
+            }
+            return "Mac"
         }
+
+    val canSend: Boolean
+        get() = !isReadOnly && transferPhase == StudioTransferPhase.IDLE && effectiveTargetAddr != null
 
     val needsPairingPrompt: Boolean
         get() = trustedPeerCount == 0 && !StudioValidation.isValidSha256Hex(manualPin.trim().lowercase())
