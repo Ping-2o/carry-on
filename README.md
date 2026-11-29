@@ -42,28 +42,36 @@ writers. Full comparison: [`docs/COMPARISON.md`](docs/COMPARISON.md).
   zero-config discovery (engine-side mDNS on macOS, platform NSD on Android; the TXT
   contract is owned and validated by the engine).
 
-## Visual tour (macOS + Android)
+## Visual tour — The Relay Studio (macOS + Android)
 
-| macOS — Home | macOS — Send |
+| macOS — Studio (Light) | macOS — Studio (Dark) |
 | :---: | :---: |
-| ![Carry-On for macOS — Home](docs/screenshots/macos/home-light.png) | ![Carry-On for macOS — Send](docs/screenshots/macos/send-light.png) |
-| **Android — Home** | **Android — Receive Complete** |
-| ![Carry-On for Android — Home](docs/screenshots/android/home-light.png) | ![Carry-On for Android — Receive Complete](docs/screenshots/android/receive-done-light.png) |
+| ![Carry-On for macOS — Studio Light](docs/screenshots/macos/studio-light.png) | ![Carry-On for macOS — Studio Dark](docs/screenshots/macos/studio-dark.png) |
+| **macOS — Files** | **macOS — Devices** |
+| ![Carry-On for macOS — Files](docs/screenshots/macos/files-light.png) | ![Carry-On for macOS — Devices](docs/screenshots/macos/devices-light.png) |
+| **Android — Studio (Light)** | **Android — Studio (Dark)** |
+| ![Carry-On for Android — Studio Light](docs/screenshots/android/studio-light.png) | ![Carry-On for Android — Studio Dark](docs/screenshots/android/studio-dark.png) |
+| **Android — Receive Complete** | **Android — Devices** |
+| ![Carry-On for Android — Receive Complete](docs/screenshots/android/receive-done-light.png) | ![Carry-On for Android — Devices](docs/screenshots/android/devices-light.png) |
 
 *Rendered automatically in CI from deterministic UI fixtures (full light and dark sets in [`docs/screenshots/`](docs/screenshots/)). Screenshots are presentation evidence only — they upgrade no platform claim (§2).*
 
-## Try it (prebuilt CI artifacts)
+## Try it (v1.2.0 Release & CI artifacts)
 
 To try the native apps without compiling Rust, Swift, or Android locally, download the
-latest artifacts from any green [**CI workflow run**](https://github.com/Ping-2o/carry-on/actions/workflows/ci.yml)
-(**Actions → CI → latest green run on `main` → Artifacts**):
+prebuilt binaries from the [**`v1.2.0` GitHub Release**](https://github.com/Ping-2o/carry-on/releases/tag/v1.2.0)
+(or grab the latest build from any green [**CI workflow run**](https://github.com/Ping-2o/carry-on/actions/workflows/ci.yml)
+under **Actions → CI → latest green run on `main` → Artifacts**):
 
-- **`CarryOn-macos`** — `CarryOn-macos.zip` containing `CarryOn.app` (Apple Silicon / macOS 14+, **ad-hoc signed, LOCAL-ONLY**; not Developer ID signed or notarized).
-- **`carryon-debug-apk`** — `app-debug.apk` (Android 10+ / API 29+, `arm64-v8a`, debug-signed; not PLAT-006 distribution signing).
-- **`carryon-kit-aar`** — `carryon-kit-release.aar` for Android SDK evaluation.
+- **`CarryOn-macos.zip`** (`CarryOn-macos` CI artifact) — `CarryOn.app` (Apple Silicon / macOS 14+, **ad-hoc signed, `LOCAL-ONLY`**; not Developer ID signed or notarized; run `xattr -cr CarryOn.app` before first launch).
+- **`CarryOn-android-debug.apk`** (`carryon-debug-apk` CI artifact) — Android 10+ / API 29+, `arm64-v8a`, **debug-signed** (not PLAT-006 distribution-signed).
+- **`carryon-kit-1.3.0.aar`** (`carryon-kit-aar` CI artifact) — Android SDK AAR (C ABI 1.3) for evaluation.
+- **`CarryOn-RKNP-Promo.mp4`** — 45-second rendered promo video.
 
-Both CI builds omit the optional GPL-2.0 libzim backend (MIT OR Apache-2.0 only) and
-support one-device **Demo Mode** and **Carry-On Studio** (`LOCAL` loopback or LAN TLS 1.3).
+Both builds omit the optional GPL-2.0 libzim backend (MIT OR Apache-2.0 only) and
+support **Carry-On Studio (Live Canvas)** over LAN TLS 1.3 or one-device `LOCAL` loopback.
+**Honest §2 notice:** neither binary is PLAT-006 distribution-signed, and no platform is
+yet §30-supported.
 
 ## Status
 
