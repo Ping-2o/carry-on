@@ -322,7 +322,7 @@ struct PageScroll<Content: View>: View {
             .frame(maxWidth: DS.contentMaxWidth, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .background(DS.surround.ignoresSafeArea())
+        .background(DS.surround.ignoresSafeArea().extendsUnderSidebar())
     }
 }
 
@@ -718,6 +718,7 @@ extension View {
     func primaryActionStyle() -> some View {
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glassProminent)
+                .buttonBorderShape(.capsule)
                 .tint(DS.brand)
         } else {
             self.buttonStyle(RelayProminentButtonStyle())
@@ -729,6 +730,7 @@ extension View {
     func secondaryActionStyle() -> some View {
         if #available(macOS 26.0, *) {
             self.buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
         } else {
             self.buttonStyle(RelaySecondaryButtonStyle())
         }

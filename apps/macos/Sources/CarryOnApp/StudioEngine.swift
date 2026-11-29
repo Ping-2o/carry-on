@@ -9,7 +9,9 @@
  *   - durable evidence export + `verifyEvidence` on every transfer,
  *   - auto-accept background TLS listener (retaining `NetListener` strongly so
  *     ARC never calls `carryon_listener_free` while a thread is blocked inside
- *     `NetSession.accept`),
+ *     `NetSession.accept`, plus instant loopback wake-up when trust changes),
+ *   - automatic disk persistence of canvas, peer choice, and recent history
+ *     under `~/Library/Application Support/CarryOn/studio-state.json`,
  *   - and an honest `LOCAL` loopback round-trip runner (`127.0.0.1`).
  *
  * Claim-label law (§2): loopback runs are ALWAYS labeled `local` (`LOCAL`);
@@ -19,29 +21,144 @@
 
 import CarryOnKit
 import CryptoKit
+import Darwin
 import Foundation
 import Observation
 
-// MARK: - Thread-safe trust snapshot shared with the background accept loop
+// MARK: - Thread-safe trust snapshot & wake coordination for the accept loop
 
 private final class StudioTrustBox: @unchecked Sendable {
     private let lock = NSLock()
     private var trustJSON: String = "{\"peers\":{}}"
     private var manualPin: String = ""
     private var usePairedTrust: Bool = true
+    private var trustVersion: UInt64 = 0
+    private var wakeGeneration: UInt64 = 0
+    private var accepting: Bool = false
 
-    func update(trustJSON: String, manualPin: String, usePairedTrust: Bool) {
+    /// Updates the trust snapshot. Returns `true` if any trust input changed.
+    @discardableResult
+    func update(trustJSON: String, manualPin: String, usePairedTrust: Bool) -> Bool {
+        let normalizedPin = manualPin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         lock.lock()
+        defer { lock.unlock() }
+        let changed = self.trustJSON != trustJSON
+            || self.manualPin != normalizedPin
+            || self.usePairedTrust != usePairedTrust
         self.trustJSON = trustJSON
-        self.manualPin = manualPin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        self.manualPin = normalizedPin
         self.usePairedTrust = usePairedTrust
+        if changed {
+            trustVersion &+= 1
+        }
+        return changed
+    }
+
+    func snapshot() -> (trustJSON: String, manualPin: String, usePairedTrust: Bool, version: UInt64) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (trustJSON, manualPin, usePairedTrust, trustVersion)
+    }
+
+    /// Marks the loop as entering `NetSession.accept` iff `trustVersion` has
+    /// not advanced since `snapshot()`. Returns `nil` when trust already
+    /// changed so the accept loop immediately re-snapshots without blocking.
+    func beginAccept(expectedVersion: UInt64) -> UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard trustVersion == expectedVersion else { return nil }
+        accepting = true
+        return wakeGeneration
+    }
+
+    func endAccept() {
+        lock.lock()
+        accepting = false
         lock.unlock()
     }
 
-    func snapshot() -> (trustJSON: String, manualPin: String, usePairedTrust: Bool) {
+    /// Signals that the accept loop should reload trust. Returns `true` if the
+    /// loop is currently blocked inside `NetSession.accept` and needs a socket poke.
+    func requestWakeIfAccepting() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return (trustJSON, manualPin, usePairedTrust)
+        wakeGeneration &+= 1
+        return accepting
+    }
+
+    func currentWakeGeneration() -> UInt64 {
+        lock.lock()
+        defer { lock.unlock() }
+        return wakeGeneration
+    }
+}
+
+/// Unblocks a `TcpListener::accept` waiting on `0.0.0.0:<port>` by connecting
+/// and immediately closing a loopback TCP socket so the accept loop can reload
+/// a freshly updated `TrustStore` without freeing `NetListener`.
+func wakeLoopbackListener(port: UInt16) {
+    guard port > 0 else { return }
+    let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    guard fd >= 0 else { return }
+    defer { _ = Darwin.close(fd) }
+    var addr = sockaddr_in()
+    addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = port.bigEndian
+    addr.sin_addr.s_addr = Darwin.inet_addr("127.0.0.1")
+    withUnsafePointer(to: &addr) { ptr in
+        ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { saPtr in
+            _ = Darwin.connect(fd, saPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+}
+
+// MARK: - Studio Persistence (`~/Library/Application Support/CarryOn/studio-state.json`)
+
+private struct PersistedStudioState: Codable {
+    enum AuthorityKind: String, Codable {
+        case activeWriter
+        case readOnly
+    }
+
+    var document: CanvasDocument
+    var authorityKind: AuthorityKind
+    var authorityPeer: String?
+    var selectedPeerAddr: String
+    var selectedPeerName: String
+    var manualAddr: String
+    var manualPin: String?
+    var usePairedTrust: Bool?
+    var receiptHistory: [StudioTransferReceipt]
+}
+
+private enum StudioPersistence {
+    static func stateURL() -> URL? {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let dir = base.appendingPathComponent("CarryOn", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("studio-state.json", isDirectory: false)
+    }
+
+    static func load() -> PersistedStudioState? {
+        guard let url = stateURL(),
+              let data = try? Data(contentsOf: url) else {
+            return nil
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try? decoder.decode(PersistedStudioState.self, from: data)
+    }
+
+    static func save(_ state: PersistedStudioState) {
+        guard let url = stateURL() else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(state) else { return }
+        try? data.write(to: url, options: .atomic)
     }
 }
 
@@ -97,6 +214,25 @@ private enum StudioEngineOps {
         return UInt64(cutNum)
     }
 
+    /// Resolves the authoritative trust JSON, preferring the live in-memory
+    /// snapshot synced from `TopologyModel` when it has records, and falling
+    /// back to `SecureStore.loadTrust()` so an outdated/empty store never hides
+    /// a freshly paired peer.
+    private static func resolveBaseTrustStore(preferredJSON: String) -> TrustStore? {
+        let preferredStore = preferredJSON.isEmpty ? nil : (try? TrustStore.fromJSON(preferredJSON))
+        let preferredRecords = (try? preferredStore?.records()) ?? []
+        if !preferredRecords.isEmpty, let preferredStore {
+            return preferredStore
+        }
+        if let stored = SecureStore.loadTrust() {
+            let storedRecords = (try? stored.records()) ?? []
+            if !storedRecords.isEmpty {
+                return stored
+            }
+        }
+        return preferredStore ?? (try? TrustStore.fromJSON("{\"peers\":{}}"))
+    }
+
     /// Build a fresh `TrustStore` handle for the sender side so C handles are never aliased.
     static func buildSenderTrust(
         usePairedTrust: Bool,
@@ -104,11 +240,8 @@ private enum StudioEngineOps {
         manualPin: String
     ) throws -> TrustStore {
         if usePairedTrust {
-            let store: TrustStore
-            if let keychain = SecureStore.loadTrust() {
-                store = keychain
-            } else {
-                store = try TrustStore.fromJSON(fallbackTrustJSON)
+            guard let store = resolveBaseTrustStore(preferredJSON: fallbackTrustJSON) else {
+                throw StudioError.noTrustedPeers
             }
             let activePeers = (try? store.records().filter { !$0.revoked }) ?? []
             guard !activePeers.isEmpty else {
@@ -128,15 +261,8 @@ private enum StudioEngineOps {
 
     /// Build a fresh `TrustStore` handle for the receiver accept loop.
     /// Returns nil when there are 0 active non-revoked peers (so the loop waits cleanly).
-    static func buildReceiverTrust(snapshot: (trustJSON: String, manualPin: String, usePairedTrust: Bool)) -> (store: TrustStore, count: Int)? {
-        let baseJSON: String
-        if let keychain = SecureStore.loadTrust(), let j = try? keychain.toJSON() {
-            baseJSON = j
-        } else {
-            baseJSON = snapshot.trustJSON.isEmpty ? "{\"peers\":{}}" : snapshot.trustJSON
-        }
-
-        guard let store = try? TrustStore.fromJSON(baseJSON) else {
+    static func buildReceiverTrust(snapshot: (trustJSON: String, manualPin: String, usePairedTrust: Bool, version: UInt64)) -> (store: TrustStore, count: Int)? {
+        guard let store = resolveBaseTrustStore(preferredJSON: snapshot.trustJSON) else {
             return nil
         }
 
@@ -279,6 +405,7 @@ private enum StudioEngineOps {
             id: UUID(),
             direction: .sent,
             peerName: peerName,
+            documentTitle: outgoingDoc.title,
             elapsedMS: elapsed,
             bytesSent: counters.sent,
             bytesRecv: counters.recv,
@@ -307,13 +434,14 @@ private enum StudioEngineOps {
     static func handleIncomingSession(
         wire: NetSession,
         forceEvidenceClass: String? = nil
-    ) throws -> ReceivedStudioPayload? {
+    ) throws -> ReceivedStudioPayload {
         defer { wire.teardown() }
         let t0 = nowMs()
 
         let feats = try wire.serverNegotiate(features: [])
         guard let d = StudioDescriptor.parse(features: feats) else {
-            return nil
+            let summary = feats.first ?? "empty negotiation"
+            throw StudioError.incompatibleDescriptor(summary)
         }
 
         let workDir = (NSTemporaryDirectory() as NSString)
@@ -407,6 +535,7 @@ private enum StudioEngineOps {
             id: UUID(),
             direction: forceEvidenceClass == "local" ? .localLoopback : .received,
             peerName: d.from,
+            documentTitle: doc.title,
             elapsedMS: elapsed,
             bytesSent: counters.sent,
             bytesRecv: counters.recv,
@@ -446,10 +575,7 @@ private enum StudioEngineOps {
 
         let serverTask = Task.detached(priority: .userInitiated) { () throws -> ReceivedStudioPayload in
             let wire = try NetSession.accept(listener: listener, identity: dstID, trust: dstTrust)
-            guard let payload = try StudioEngineOps.handleIncomingSession(wire: wire, forceEvidenceClass: "local") else {
-                throw StudioError.invalidDocumentJSON
-            }
-            return payload
+            return try StudioEngineOps.handleIncomingSession(wire: wire, forceEvidenceClass: "local")
         }
 
         let clientTask = Task.detached(priority: .userInitiated) { () throws -> StudioTransferReceipt in
@@ -490,17 +616,33 @@ final class StudioModel {
 
     // Peer selection & manual fallback
     var selectedPeerAddr: String = "" {
-        didSet { UserDefaults.standard.set(selectedPeerAddr, forKey: "carryon.studio.lastAddr") }
+        didSet {
+            UserDefaults.standard.set(selectedPeerAddr, forKey: "carryon.studio.lastAddr")
+        }
     }
-    var selectedPeerName: String = ""
+    var selectedPeerName: String = "" {
+        didSet {
+            UserDefaults.standard.set(selectedPeerName, forKey: "carryon.studio.lastPeerName")
+        }
+    }
     var manualAddr: String {
-        didSet { UserDefaults.standard.set(manualAddr, forKey: "carryon.studio.manualAddr") }
+        didSet {
+            UserDefaults.standard.set(manualAddr, forKey: "carryon.studio.manualAddr")
+            scheduleSave()
+        }
     }
     var manualPin: String = "" {
-        didSet { syncTrustSnapshot() }
+        didSet {
+            UserDefaults.standard.set(manualPin, forKey: "carryon.studio.manualPin")
+            syncTrustSnapshot()
+            scheduleSave()
+        }
     }
     var usePairedTrust: Bool = true {
-        didSet { syncTrustSnapshot() }
+        didSet {
+            syncTrustSnapshot()
+            scheduleSave()
+        }
     }
 
     // Listener status
@@ -524,19 +666,94 @@ final class StudioModel {
     var topology: TopologyModel?
     var discovery: EngineDiscovery?
     var onEvidence: ((String) -> Void)?
+    var onReceivedCanvas: (() -> Void)?
 
     // Listener retention: NEVER free a NetListener while a thread is blocked in accept.
     private var activeListener: NetListener?
+    private var listenerStarting = false
     private var acceptLoopTask: Task<Void, Never>?
     private var toastDismissTask: Task<Void, Never>?
+    private var saveDebounceTask: Task<Void, Never>?
     private let trustBox = StudioTrustBox()
     private var fixturesLoaded = false
 
     init() {
         let d = UserDefaults.standard
         manualAddr = d.string(forKey: "carryon.studio.manualAddr") ?? ""
+        manualPin = d.string(forKey: "carryon.studio.manualPin") ?? ""
         selectedPeerAddr = d.string(forKey: "carryon.studio.lastAddr") ?? ""
+        selectedPeerName = d.string(forKey: "carryon.studio.lastPeerName") ?? ""
         document.last_editor = Host.current().localizedName ?? "MacBook"
+
+        if !UIFixtures.isActive && !SnapshotRenderer.isActive, let restored = StudioPersistence.load() {
+            document = restored.document
+            strokeCounter = max(1, restored.document.strokes.count + 1)
+            switch restored.authorityKind {
+            case .activeWriter:
+                authority = .activeWriter
+            case .readOnly:
+                authority = .readOnly(heldBy: restored.authorityPeer ?? "another device")
+            }
+            if !restored.selectedPeerAddr.isEmpty {
+                selectedPeerAddr = restored.selectedPeerAddr
+            }
+            if !restored.selectedPeerName.isEmpty {
+                selectedPeerName = restored.selectedPeerName
+            }
+            if !restored.manualAddr.isEmpty {
+                manualAddr = restored.manualAddr
+            }
+            if let restoredPin = restored.manualPin, !restoredPin.isEmpty {
+                manualPin = restoredPin
+            }
+            if let restoredUsePaired = restored.usePairedTrust {
+                usePairedTrust = restoredUsePaired
+            }
+            receiptHistory = Array(restored.receiptHistory.prefix(20))
+            lastReceipt = receiptHistory.first
+        }
+    }
+
+    // MARK: - Studio Persistence
+
+    func scheduleSave() {
+        guard !UIFixtures.isActive else { return }
+        saveDebounceTask?.cancel()
+        saveDebounceTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled else { return }
+            self?.saveStateNow()
+        }
+    }
+
+    func saveStateNow(synchronous: Bool = false) {
+        guard !UIFixtures.isActive else { return }
+        saveDebounceTask?.cancel()
+        saveDebounceTask = nil
+        let (kind, peer): (PersistedStudioState.AuthorityKind, String?) = {
+            switch authority {
+            case .readOnly(let heldBy): return (.readOnly, heldBy)
+            case .activeWriter, .transferring: return (.activeWriter, nil)
+            }
+        }()
+        let snapshot = PersistedStudioState(
+            document: document,
+            authorityKind: kind,
+            authorityPeer: peer,
+            selectedPeerAddr: selectedPeerAddr,
+            selectedPeerName: selectedPeerName,
+            manualAddr: manualAddr,
+            manualPin: manualPin,
+            usePairedTrust: usePairedTrust,
+            receiptHistory: Array(receiptHistory.prefix(20))
+        )
+        if synchronous {
+            StudioPersistence.save(snapshot)
+        } else {
+            Task.detached(priority: .utility) {
+                StudioPersistence.save(snapshot)
+            }
+        }
     }
 
     // MARK: - Fixture installation for `--snapshots`
@@ -557,6 +774,7 @@ final class StudioModel {
             id: UUID(uuidString: "9E2F5A10-4D31-4C7A-9F2B-1A0C8D7E6F55") ?? UUID(),
             direction: .received,
             peerName: "Pixel 9 Pro",
+            documentTitle: "Cabin Floorplan Sketch",
             elapsedMS: 138,
             bytesSent: 1_840,
             bytesRecv: 10_620,
@@ -576,7 +794,7 @@ final class StudioModel {
         receiptHistory = [sampleReceipt]
     }
 
-    // MARK: - Studio pane lifecycle
+    // MARK: - Studio listener & discovery lifecycle
 
     func activateStudio() {
         if UIFixtures.isActive {
@@ -594,50 +812,82 @@ final class StudioModel {
             return
         }
 
-        startBackgroundListener()
+        if !listenerStarting {
+            startBackgroundListener()
+        }
     }
 
     func deactivateStudio() {
         guard !UIFixtures.isActive else { return }
-        // Foreground-first discovery (§18.3 battery hygiene); keep activeListener
-        // strongly retained so the background accept thread is never freed mid-accept.
-        discovery?.stopBrowsing()
-        discovery?.stopAdvertising()
+        saveStateNow()
+        // Keep the background TLS listener, mDNS advertisement, and peer
+        // browser alive across tab switches so switching to Devices (to pair)
+        // or Files never makes this Mac disappear from Android discovery.
     }
 
-    func syncTrustSnapshot() {
+    func refreshTrustAndWakeListener() {
+        syncTrustSnapshot(forceWake: true)
+    }
+
+    func syncTrustSnapshot(forceWake: Bool = false) {
         let json: String
         if let t = topology?.trust, let serialized = try? t.toJSON() {
             json = serialized
-        } else if let keychain = SecureStore.loadTrust(), let serialized = try? keychain.toJSON() {
+        } else if let stored = SecureStore.loadTrust(), let serialized = try? stored.toJSON() {
             json = serialized
         } else {
             json = "{\"peers\":{}}"
         }
-        trustBox.update(trustJSON: json, manualPin: manualPin, usePairedTrust: usePairedTrust)
+        let changed = trustBox.update(
+            trustJSON: json,
+            manualPin: manualPin,
+            usePairedTrust: usePairedTrust
+        )
 
         let hasPaired = ((try? TrustStore.fromJSON(json).records()) ?? []).contains { !$0.revoked }
         let hasManual = HandoffValidation.isValidPinHex(manualPin.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
         needsPairingNotice = !(hasPaired || hasManual)
+
+        // If trust changed while the background listener is blocked inside
+        // `NetSession.accept` with an older cloned TrustStore, poke the
+        // loopback port so it immediately reloads the updated TrustStore!
+        if (changed || forceWake) && listenPort > 0 && trustBox.requestWakeIfAccepting() {
+            let port = listenPort
+            Task.detached(priority: .utility) {
+                wakeLoopbackListener(port: port)
+            }
+        }
     }
 
     private func startBackgroundListener() {
+        listenerStarting = true
         let deviceName = Host.current().localizedName ?? "MacBook"
         let trustBox = self.trustBox
 
         Task { [weak self] in
             guard let self else { return }
+            defer { self.listenerStarting = false }
             do {
-                let bound = try await Task.detached(priority: .userInitiated) { () throws -> (NetListener, DeviceIdentity, UInt16, String) in
-                    let id = try SecureStore.loadOrCreateIdentity(name: deviceName)
+                // Always share the single coalesced DeviceIdentity with TopologyModel
+                // so the pairing QR pin and the TLS listener cert are guaranteed identical!
+                let identity: DeviceIdentity
+                if let topo = self.topology {
+                    identity = try await topo.ensureIdentity()
+                } else {
+                    identity = try await Task.detached(priority: .userInitiated) {
+                        try SecureStore.loadOrCreateIdentity(name: deviceName)
+                    }.value
+                }
+
+                let bound = try await Task.detached(priority: .userInitiated) { () throws -> (NetListener, UInt16, String) in
                     let listener = try NetListener.bind("0.0.0.0:0")
                     let wireAddr = try listener.addr()
                     let port = UInt16(wireAddr.split(separator: ":").last ?? "0") ?? 0
                     let host = PairingFlow.siteLocalIPv4() ?? "127.0.0.1"
-                    return (listener, id, port, "\(host):\(port)")
+                    return (listener, port, "\(host):\(port)")
                 }.value
 
-                let (listener, identity, port, displayAddr) = bound
+                let (listener, port, displayAddr) = bound
                 // Strong retention on MainActor guarantees ARC never frees `listener` mid-accept.
                 self.activeListener = listener
                 self.listenPort = port
@@ -645,6 +895,7 @@ final class StudioModel {
                 self.isListening = true
                 self.listenerStatus = "Listening on \(displayAddr)"
                 self.discovery?.startAdvertising(pairingRequired: true, port: port)
+                self.syncTrustSnapshot()
 
                 self.acceptLoopTask = Task.detached(priority: .utility) { [weak self] in
                     while !Task.isCancelled {
@@ -654,7 +905,7 @@ final class StudioModel {
                                 self?.needsPairingNotice = true
                                 self?.listenerStatus = "Pair a device first"
                             }
-                            try? await Task.sleep(nanoseconds: 800_000_000)
+                            try? await Task.sleep(nanoseconds: 500_000_000)
                             continue
                         }
 
@@ -663,26 +914,42 @@ final class StudioModel {
                             self?.listenerStatus = "Listening (\(resolved.count) trusted)"
                         }
 
+                        guard let wakeBefore = trustBox.beginAccept(expectedVersion: snap.version) else {
+                            // Trust changed while we were preparing to accept — loop immediately
+                            // and reload the fresh TrustStore before blocking.
+                            continue
+                        }
+                        let wire: NetSession
                         do {
-                            let wire = try NetSession.accept(
+                            wire = try NetSession.accept(
                                 listener: listener,
                                 identity: identity,
                                 trust: resolved.store
                             )
-                            do {
-                                if let payload = try StudioEngineOps.handleIncomingSession(wire: wire) {
-                                    await MainActor.run {
-                                        self?.applyReceivedPayload(payload)
-                                    }
-                                }
-                            } catch {
-                                await MainActor.run {
-                                    self?.lastError = "Incoming Studio hand-off refused: \(error.localizedDescription)"
-                                }
+                            trustBox.endAccept()
+                        } catch {
+                            trustBox.endAccept()
+                            if trustBox.currentWakeGeneration() != wakeBefore {
+                                // Intentional trust-refresh wake-up poke — immediately loop
+                                // around and accept with the newly updated TrustStore.
+                                continue
+                            }
+                            await MainActor.run {
+                                self?.lastError = "Incoming hand-off couldn't verify peer — make sure both devices are paired (\(error.localizedDescription))"
+                            }
+                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            continue
+                        }
+
+                        do {
+                            let payload = try StudioEngineOps.handleIncomingSession(wire: wire)
+                            await MainActor.run {
+                                self?.applyReceivedPayload(payload)
                             }
                         } catch {
-                            // Unpaired peer rejected by TLS 1.3 or socket interrupted — keep listening.
-                            try? await Task.sleep(nanoseconds: 250_000_000)
+                            await MainActor.run {
+                                self?.lastError = "Incoming Studio hand-off failed: \(error.localizedDescription)"
+                            }
                         }
                     }
                 }
@@ -703,6 +970,10 @@ final class StudioModel {
         lastError = nil
         recordReceipt(payload.receipt)
         onEvidence?(payload.receipt.bundleJSON)
+        saveStateNow()
+        if payload.receipt.direction == .received {
+            onReceivedCanvas?()
+        }
     }
 
     // MARK: - Drawing & editing (gated by L4 authority)
@@ -712,7 +983,7 @@ final class StudioModel {
     }
 
     var canClear: Bool {
-        authority.canEdit && (!document.strokes.isEmpty || !document.note.isEmpty)
+        authority.canEdit && !document.strokes.isEmpty
     }
 
     func beginOrAppendPoint(normalizedX: Double, normalizedY: Double) {
@@ -756,6 +1027,7 @@ final class StudioModel {
         document.strokes.append(finished)
         document.revision += 1
         document.last_editor = Host.current().localizedName ?? "MacBook"
+        saveStateNow()
     }
 
     func undo() {
@@ -767,14 +1039,16 @@ final class StudioModel {
         }
         document.revision += 1
         document.last_editor = Host.current().localizedName ?? "MacBook"
+        saveStateNow()
     }
 
     func clearCanvas() {
-        guard authority.canEdit else { return }
+        guard authority.canEdit, !document.strokes.isEmpty else { return }
         pushUndoSnapshot()
         document.strokes = []
         document.revision += 1
         document.last_editor = Host.current().localizedName ?? "MacBook"
+        saveStateNow()
     }
 
     func selectColor(_ hex: String) {
@@ -782,14 +1056,17 @@ final class StudioModel {
         if document.tool.kind == .eraser {
             document.tool.kind = .pen
         }
+        scheduleSave()
     }
 
     func selectTool(_ kind: CanvasToolKind) {
         document.tool.kind = kind
+        scheduleSave()
     }
 
     func selectBrushSize(_ size: StudioBrushSize) {
         document.tool.width = size.normalizedWidth
+        scheduleSave()
     }
 
     /// Start a fresh local canvas (new session ID) or explicitly reclaim editing
@@ -813,6 +1090,7 @@ final class StudioModel {
         )
         authority = .activeWriter
         lastError = nil
+        saveStateNow()
     }
 
     /// Explicit local take-back while keeping the current strokes as a new local session.
@@ -824,6 +1102,7 @@ final class StudioModel {
         document.last_editor = Host.current().localizedName ?? "MacBook"
         authority = .activeWriter
         lastError = nil
+        saveStateNow()
     }
 
     private func pushUndoSnapshot() {
@@ -838,15 +1117,17 @@ final class StudioModel {
     func nonSelfNearbyPeers(from allNearby: [DeviceItem]) -> [DeviceItem] {
         let selfInstance = discovery?.instanceName ?? ""
         let selfAdvertised = discovery?.advertisedName ?? ""
+        let selfID = selfInstance.hasPrefix("carryon-") ? String(selfInstance.dropFirst(8)) : selfInstance
         let selfAddr = listenDisplayAddr
 
         return allNearby.filter { item in
             if !selfAddr.isEmpty, item.address == selfAddr { return false }
             if !selfInstance.isEmpty, item.id == selfInstance { return false }
+            if !selfID.isEmpty, item.id == selfID { return false }
             if !selfAdvertised.isEmpty, item.name.lowercased() == selfAdvertised.lowercased() { return false }
             if let peers = discovery?.peers,
                let match = peers.first(where: { $0.address == item.address }) {
-                if match.instanceName == selfInstance || match.instanceName == selfAdvertised {
+                if match.instanceName == selfInstance || match.instanceName == selfAdvertised || match.txt.instance_id == selfID {
                     return false
                 }
             }
@@ -863,9 +1144,12 @@ final class StudioModel {
         if let first = candidates.first, let addr = first.address {
             selectedPeerAddr = addr
             selectedPeerName = first.name
+            scheduleSave()
         } else if !manualAddr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             selectedPeerAddr = manualAddr.trimmingCharacters(in: .whitespacesAndNewlines)
-            selectedPeerName = selectedPeerAddr
+            if selectedPeerName.isEmpty {
+                selectedPeerName = selectedPeerAddr
+            }
         }
     }
 
@@ -873,6 +1157,7 @@ final class StudioModel {
         guard let addr = device.address else { return }
         selectedPeerAddr = addr
         selectedPeerName = device.name
+        saveStateNow()
     }
 
     func applyManualTarget() {
@@ -881,6 +1166,7 @@ final class StudioModel {
         selectedPeerAddr = trimmed
         selectedPeerName = trimmed
         syncTrustSnapshot()
+        saveStateNow()
     }
 
     var effectiveTargetAddress: String {
@@ -925,6 +1211,13 @@ final class StudioModel {
         authority = .transferring(to: peerName)
 
         do {
+            let sharedIdentity: DeviceIdentity?
+            if let topo = topology {
+                sharedIdentity = try await topo.ensureIdentity()
+            } else {
+                sharedIdentity = nil
+            }
+
             let receipt = try await Task.detached(priority: .userInitiated) {
                 try StudioEngineOps.sendCanvas(
                     document: docSnapshot,
@@ -933,7 +1226,8 @@ final class StudioModel {
                     localDeviceName: localName,
                     usePairedTrust: snap.usePairedTrust,
                     fallbackTrustJSON: snap.trustJSON,
-                    manualPin: snap.manualPin
+                    manualPin: snap.manualPin,
+                    overrideIdentity: sharedIdentity
                 )
             }.value
 
@@ -941,6 +1235,7 @@ final class StudioModel {
             authority = receipt.mayMutateAfter ? .activeWriter : .readOnly(heldBy: peerName)
             recordReceipt(receipt)
             onEvidence?(receipt.bundleJSON)
+            saveStateNow()
         } catch {
             isTransferring = false
             authority = .activeWriter
@@ -973,6 +1268,7 @@ final class StudioModel {
             authority = .activeWriter
             recordReceipt(payload.receipt)
             onEvidence?(payload.receipt.bundleJSON)
+            saveStateNow()
         } catch {
             isTransferring = false
             authority = previousAuthority

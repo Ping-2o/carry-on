@@ -223,6 +223,8 @@ public final class EngineDiscovery {
 
     private var browser: EngineDiscoveryBrowser?
     private var advertiser: EngineDiscoveryAdvertiser?
+    private var advertisedPort: UInt16?
+    private var advertisedPairingRequired: Bool?
     private var poll: Task<Void, Never>?
     private var browseStartedAt: ContinuousClock.Instant?
 
@@ -288,6 +290,9 @@ public final class EngineDiscovery {
     /// TXT). `port` 0 advertises presence only (`ch` = "none").
     @discardableResult
     public func startAdvertising(pairingRequired: Bool = true, port: UInt16 = 0) -> Bool {
+        if advertising, advertisedPort == port, advertisedPairingRequired == pairingRequired {
+            return true
+        }
         stopAdvertising()
         do {
             let fields = TxtFields(
@@ -302,6 +307,8 @@ public final class EngineDiscovery {
             advertiser = a
             advertising = true
             advertisedName = instanceName
+            advertisedPort = port
+            advertisedPairingRequired = pairingRequired
             lastError = ""
             return true
         } catch {
@@ -315,6 +322,8 @@ public final class EngineDiscovery {
         advertiser = nil
         advertising = false
         advertisedName = ""
+        advertisedPort = nil
+        advertisedPairingRequired = nil
     }
 
     public func stopAll() {

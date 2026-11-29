@@ -71,26 +71,71 @@ public final class PairingArmed: @unchecked Sendable {
 public enum PairingFlow {
 
     /// The site-local IPv4 for the display address (no entitlements needed).
+    /// Requires `IFF_UP | IFF_RUNNING`, skips virtual/tunnel/local interfaces
+    /// (`lo`, `utun`, `bridge`, `vmnet`, `awdl`, `llw`, etc.), and prefers
+    /// active Wi-Fi / Ethernet (`en0`, `en1`, `en*`) so phones on the same LAN
+    /// can always reach this Mac.
     public static func siteLocalIPv4() -> String? {
-        var address: String?
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
         guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return nil }
         defer { freeifaddrs(ifaddr) }
+
+        var preferredEn0: String?
+        var preferredEn1: String?
+        var preferredEn: String?
+        var fallback: String?
+
         var ptr: UnsafeMutablePointer<ifaddrs>? = first
         while let p = ptr {
             defer { ptr = p.pointee.ifa_next }
             let ifa = p.pointee
+            let flags = Int32(ifa.ifa_flags)
+            guard (flags & IFF_UP) != 0,
+                  (flags & IFF_RUNNING) != 0,
+                  (flags & IFF_LOOPBACK) == 0 else { continue }
             guard let sa = ifa.ifa_addr, sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+
+            let ifName = ifa.ifa_name.map { String(cString: $0) } ?? ""
+            if isSkippedInterface(ifName) { continue }
+
             var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            if getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
-                let s = String(cString: host)
-                if s.hasPrefix("192.168.") || s.hasPrefix("10.") || s.hasPrefix("172.") {
-                    address = s
-                    break
-                }
+            guard getnameinfo(sa, socklen_t(sa.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 else {
+                continue
+            }
+            let s = String(cString: host)
+            guard isRFC1918(s) else { continue }
+
+            if ifName == "en0" {
+                preferredEn0 = s
+                break
+            } else if ifName == "en1" {
+                if preferredEn1 == nil { preferredEn1 = s }
+            } else if ifName.hasPrefix("en") {
+                if preferredEn == nil { preferredEn = s }
+            } else if fallback == nil {
+                fallback = s
             }
         }
-        return address
+        return preferredEn0 ?? preferredEn1 ?? preferredEn ?? fallback
+    }
+
+    private static func isSkippedInterface(_ name: String) -> Bool {
+        let skippedPrefixes = [
+            "lo", "utun", "bridge", "vmnet", "awdl", "llw",
+            "anpi", "ap", "ipsec", "ppp", "gif", "stf",
+        ]
+        return skippedPrefixes.contains { name.hasPrefix($0) }
+    }
+
+    private static func isRFC1918(_ ipv4: String) -> Bool {
+        if ipv4.hasPrefix("192.168.") || ipv4.hasPrefix("10.") { return true }
+        if ipv4.hasPrefix("172.") {
+            let parts = ipv4.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), (16...31).contains(second) {
+                return true
+            }
+        }
+        return false
     }
 
     public static func utcNow() -> String {
@@ -193,6 +238,7 @@ public enum PairingFlow {
         onEvent: @escaping @Sendable (String) -> Void = { _ in }
     ) async -> PairingState {
         var destPin: String?
+        var destName: String?
         var pinnedDest: TrustStore?
         if let payloadURI {
             guard let payload = try? parsePairingPayload(payloadURI) else {
@@ -208,6 +254,7 @@ public enum PairingFlow {
                 try t.pair(name: payload.deviceName, pinHex: payload.pinHex, utc: utcNow())
                 pinnedDest = t
                 destPin = payload.pinHex
+                destName = payload.deviceName
             } catch {
                 onEvent("pinning the QR payload failed → REFUSED (fail closed)")
                 return .refused(why: "\(error)")
@@ -219,6 +266,11 @@ public enum PairingFlow {
 
         // Copy to immutable bindings for the detached closure (Sendable).
         let pinnedTrust = pinnedDest
+        let resolvedPeerName = destName.flatMap { $0.isEmpty ? nil : $0 } ?? "destination"
+        let cleanOwnName = identity.name
+            .replacingOccurrences(of: "=", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let ownDisplayName = cleanOwnName.isEmpty ? "carryon-mac" : String(cleanOwnName.prefix(64))
         let wire: NetSession
         do {
             wire = try await det("connect") {
@@ -242,13 +294,13 @@ public enum PairingFlow {
 
             // Round 1: send name + code echo (data only, §3.8).
             _ = try await det("client_negotiate") {
-                try wire.clientNegotiate(features: ["name=carryon-mac", "code=\(code)"])
+                try wire.clientNegotiate(features: ["name=\(ownDisplayName)", "code=\(code)"])
             }
 
             // Compute + show the SAME verification string the destination shows.
             let vs = try pairingVerificationString(try identity.pinHex(), dstPin)
             onEvent("verification string: \(vs) — confirm on BOTH devices (§18.4.4-5)")
-            let step = PairingState.awaitingConfirm(peerName: "destination", peerPin: dstPin, verification: vs)
+            let step = PairingState.awaitingConfirm(peerName: resolvedPeerName, peerPin: dstPin, verification: vs)
             let confirmed = await confirm(step)
             if !confirmed {
                 onEvent("user declined → session closed, nothing pinned")
@@ -262,7 +314,7 @@ public enum PairingFlow {
                     try wire.clientNegotiate(features: [Self.confirmed])
                 }
                 if accepted.contains(Self.accepted) {
-                    return .paired(peerName: "destination", peerPin: dstPin, verification: vs)
+                    return .paired(peerName: resolvedPeerName, peerPin: dstPin, verification: vs)
                 } else {
                     return .refused(why: "destination did not accept")
                 }

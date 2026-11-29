@@ -122,7 +122,10 @@ jobs:
     name: macOS app build + demo smoke (loopback)
     needs: changes
     if: needs.changes.outputs.macos == 'true'
-    runs-on: macos-15
+    # macos-26 ships Xcode 26 / Swift 6.2+ / macOS 26 SDK so `#if compiler(>=6.2)`
+    # is true and `LC_BUILD_VERSION` links macOS 26 SDK (required for Liquid Glass
+    # on macOS 26/27; macos-15 linked macOS 15 SDK and ran in legacy compat mode).
+    runs-on: macos-26
     timeout-minutes: 60
     env:
       # Default target dir so build_engine.sh lands artifacts where
@@ -131,6 +134,13 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v7
+      - name: Select the newest Xcode (Swift 6.2+ / macOS 26 SDK)
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          sw_vers
+          xcodebuild -version
+          swift --version
       - uses: dtolnay/rust-toolchain@stable
       # Dependency caching (Swatinem/rust-cache): target dir + crates.io
       # registry + the photocraft git db (~/.cargo/git/db), keyed on
@@ -140,9 +150,9 @@ jobs:
         uses: actions/cache@v6
         with:
           path: apps/macos/.build
-          key: swift-macos-${{ runner.os }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Sources/**') }}
+          key: swift-macos26-${{ runner.os }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Sources/**') }}
           restore-keys: |
-            swift-macos-${{ runner.os }}-
+            swift-macos26-${{ runner.os }}-
       - name: Build + vendor the engine dylib (ad-hoc signed, LOCAL-ONLY)
         run: apps/macos/Scripts/build_engine.sh
       - name: swift build
@@ -166,6 +176,7 @@ jobs:
       - name: Assemble CarryOn.app bundle (ad-hoc signed, LOCAL-ONLY)
         run: |
           apps/macos/Scripts/make_app.sh
+          otool -l apps/macos/dist/CarryOn.app/Contents/MacOS/CarryOn | grep -A4 LC_BUILD_VERSION || true
           ditto -c -k --sequesterRsrc --keepParent apps/macos/dist/CarryOn.app "$RUNNER_TEMP/CarryOn-macos.zip"
       - name: Upload CarryOn.app (macOS, ad-hoc signed)
         uses: actions/upload-artifact@v7
@@ -325,7 +336,7 @@ jobs:
     name: Swift SDK build + contract tests + examples
     needs: changes
     if: needs.changes.outputs.swift == 'true'
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       # Default target dir so build_engine_static.sh lands artifacts where
@@ -333,15 +344,22 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v7
+      - name: Select the newest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$XC" ]; then sudo xcode-select -s "$XC"; fi
+          sw_vers
+          xcodebuild -version
+          swift --version
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Cache SwiftPM build (sdk/swift)
         uses: actions/cache@v6
         with:
           path: sdk/swift/.build
-          key: swift-sdk-${{ runner.os }}-${{ hashFiles('sdk/swift/Package.swift', 'sdk/swift/Sources/**') }}
+          key: swift-sdk-macos26-${{ runner.os }}-${{ hashFiles('sdk/swift/Package.swift', 'sdk/swift/Sources/**') }}
           restore-keys: |
-            swift-sdk-${{ runner.os }}-
+            swift-sdk-macos26-${{ runner.os }}-
       - name: Build + vendor the static engine archive (fetched, never committed)
         run: sdk/swift/Scripts/build_engine_static.sh
       - name: Source-sync drift check (binding mirrors the app package)

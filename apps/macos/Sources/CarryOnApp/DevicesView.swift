@@ -147,7 +147,6 @@ struct DevicesView: View {
                 showPairingSheet = true
             }
         }
-        .onDisappear { if !UIFixtures.isActive { app.discovery.stopBrowsing() } }
         .sheet(isPresented: $showPairingSheet, onDismiss: {
             app.pairing.reset()
         }) {

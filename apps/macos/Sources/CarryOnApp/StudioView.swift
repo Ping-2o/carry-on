@@ -32,16 +32,15 @@ struct StudioView: View {
                 .frame(height: 1)
 
             ZStack {
-                DS.surround
-                    .ignoresSafeArea()
+                studioArtboard(model: model)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.horizontal, DS.Space.xxl)
+                    .padding(.top, DS.Space.l)
+                    .padding(.bottom, DS.Space.xl + 10)
 
-                VStack(spacing: 0) {
-                    studioArtboard(model: model)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, DS.Space.xxl)
-                        .padding(.top, DS.Space.l)
-                        .padding(.bottom, DS.Space.m)
-
+                // Floating macOS 26 Liquid Glass dock hovering over the drafting desk & artboard
+                VStack {
+                    Spacer(minLength: 0)
                     studioDock(model: model)
                         .padding(.horizontal, DS.Space.xl)
                         .padding(.bottom, DS.Space.l)
@@ -82,19 +81,26 @@ struct StudioView: View {
                 .animation(carryonSpring(reduceMotion: reduceMotion), value: model.lastError)
             }
         }
+        .background(DS.surround.ignoresSafeArea().extendsUnderSidebar())
         .navigationTitle("Studio")
         .onAppear {
             model.activateStudio()
             model.syncSelectedPeer(from: app.nearbyDevices)
         }
         .onDisappear {
-            model.deactivateStudio()
+            model.saveStateNow()
         }
         .onChange(of: app.nearbyDevices) { _, newPeers in
             model.syncSelectedPeer(from: newPeers)
         }
         .onChange(of: app.topology.records) { _, _ in
             model.syncTrustSnapshot()
+        }
+        .onChange(of: model.document.title) { _, _ in
+            model.scheduleSave()
+        }
+        .onChange(of: model.document.note) { _, _ in
+            model.scheduleSave()
         }
     }
 
@@ -148,7 +154,6 @@ struct StudioView: View {
         }
         .padding(.horizontal, DS.Space.xl)
         .padding(.vertical, DS.Space.m)
-        .background(DS.surround)
     }
 
     private func authorityPill(_ authority: StudioAuthority) -> some View {
@@ -635,7 +640,7 @@ struct StudioView: View {
                 }
                 .padding(.horizontal, DS.Space.l)
                 .padding(.vertical, 8)
-                .liquidGlassPill()
+                .liquidGlassPill(interactive: true)
 
                 // 5. Primary Continuity CTA
                 primaryDockCTA(model: model)
@@ -842,7 +847,7 @@ private struct StudioPairingHintPill: View {
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, 8)
-        .liquidGlassPill()
+        .liquidGlassPill(interactive: true)
     }
 }
 

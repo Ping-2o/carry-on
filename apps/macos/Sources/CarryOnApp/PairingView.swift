@@ -95,7 +95,10 @@ struct PairingView: View {
             .background(DS.surround)
         }
         .frame(width: 540, height: 520)
-        .onAppear {
+        .task {
+            if !UIFixtures.isActive {
+                _ = try? await app.topology.ensureIdentity()
+            }
             if mode == .showQR && app.pairing.armed == nil && app.topology.localIdentity != nil {
                 app.pairing.armDestination(topology: app.topology)
             }
@@ -192,10 +195,11 @@ struct PairingView: View {
                 ) {
                     Button("Show QR Code") {
                         app.pairing.reset()
-                        app.pairing.armDestination(topology: app.topology)
+                        Task {
+                            await app.pairing.armDestinationWhenReady(topology: app.topology)
+                        }
                     }
                     .primaryActionStyle()
-                    .disabled(app.topology.localIdentity == nil)
                 }
             }
         }

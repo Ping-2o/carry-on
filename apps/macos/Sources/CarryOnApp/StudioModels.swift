@@ -19,6 +19,15 @@ enum CanvasToolKind: String, Codable, CaseIterable, Sendable, Identifiable {
     case marker
     case eraser
 
+    init(from decoder: Decoder) throws {
+        let raw = (try? decoder.singleValueContainer().decode(String.self))?.lowercased() ?? "pen"
+        switch raw {
+        case "marker": self = .marker
+        case "eraser": self = .eraser
+        default: self = .pen
+        }
+    }
+
     var id: String { rawValue }
 
     var title: String {
@@ -405,15 +414,31 @@ struct StudioDescriptor: Sendable, Equatable {
         for f in features {
             guard let eq = f.firstIndex(of: "=") else { continue }
             let key = String(f[f.startIndex..<eq])
-            let value = String(f[f.index(after: eq)...])
+            let value = String(f[f.index(after: eq)...]).trimmingCharacters(in: .whitespacesAndNewlines)
             switch key {
-            case "session": if session == nil { session = value }
-            case "cut": if cut == nil { cut = UInt64(value) }
-            case "doc_hash": if docHash == nil { docHash = value.lowercased() }
-            case "doc_id": if docId == nil { docId = value }
-            case "from": if from == nil { from = value }
-            case "rev": if rev == nil { rev = UInt64(value) }
-            case "evid": if evid == nil { evid = value }
+            case "session":
+                if session != nil { return nil }
+                session = value
+            case "cut":
+                if cut != nil { return nil }
+                guard let parsedCut = UInt64(value) else { return nil }
+                cut = parsedCut
+            case "doc_hash":
+                if docHash != nil { return nil }
+                docHash = value.lowercased()
+            case "doc_id":
+                if docId != nil { return nil }
+                docId = Self.sanitize(value, fallback: "")
+            case "from":
+                if from != nil { return nil }
+                from = Self.sanitize(value, fallback: "")
+            case "rev":
+                if rev != nil { return nil }
+                guard let parsedRev = UInt64(value) else { return nil }
+                rev = parsedRev
+            case "evid":
+                if evid != nil { return nil }
+                evid = value
             default: break
             }
         }
@@ -476,8 +501,8 @@ enum StudioAuthority: Equatable, Sendable {
     }
 }
 
-struct StudioTransferReceipt: Identifiable, Equatable, Sendable {
-    enum Direction: String, Sendable {
+struct StudioTransferReceipt: Identifiable, Equatable, Sendable, Codable {
+    enum Direction: String, Sendable, Codable {
         case sent = "Sent"
         case received = "Received"
         case localLoopback = "Local Preview"
@@ -486,6 +511,7 @@ struct StudioTransferReceipt: Identifiable, Equatable, Sendable {
     let id: UUID
     let direction: Direction
     let peerName: String
+    let documentTitle: String
     let elapsedMS: Double
     let bytesSent: UInt64
     let bytesRecv: UInt64
@@ -500,6 +526,95 @@ struct StudioTransferReceipt: Identifiable, Equatable, Sendable {
     let timestamp: Date
     let evidencePath: String
     let bundleJSON: String
+
+    init(
+        id: UUID,
+        direction: Direction,
+        peerName: String,
+        documentTitle: String = "Studio Canvas",
+        elapsedMS: Double,
+        bytesSent: UInt64,
+        bytesRecv: UInt64,
+        docHash: String,
+        evidenceClass: String,
+        verifyOK: Bool,
+        verifyMessage: String,
+        sessionID: String,
+        cutNumber: UInt64,
+        newEpoch: UInt64?,
+        mayMutateAfter: Bool,
+        timestamp: Date,
+        evidencePath: String,
+        bundleJSON: String
+    ) {
+        self.id = id
+        self.direction = direction
+        self.peerName = peerName
+        self.documentTitle = documentTitle.isEmpty ? "Studio Canvas" : documentTitle
+        self.elapsedMS = elapsedMS
+        self.bytesSent = bytesSent
+        self.bytesRecv = bytesRecv
+        self.docHash = docHash
+        self.evidenceClass = evidenceClass
+        self.verifyOK = verifyOK
+        self.verifyMessage = verifyMessage
+        self.sessionID = sessionID
+        self.cutNumber = cutNumber
+        self.newEpoch = newEpoch
+        self.mayMutateAfter = mayMutateAfter
+        self.timestamp = timestamp
+        self.evidencePath = evidencePath
+        self.bundleJSON = bundleJSON
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, direction, peerName, documentTitle, elapsedMS, bytesSent, bytesRecv
+        case docHash, evidenceClass, verifyOK, verifyMessage, sessionID, cutNumber
+        case newEpoch, mayMutateAfter, timestamp, evidencePath
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        direction = try c.decode(Direction.self, forKey: .direction)
+        peerName = try c.decode(String.self, forKey: .peerName)
+        documentTitle = try c.decodeIfPresent(String.self, forKey: .documentTitle) ?? "Studio Canvas"
+        elapsedMS = try c.decode(Double.self, forKey: .elapsedMS)
+        bytesSent = try c.decode(UInt64.self, forKey: .bytesSent)
+        bytesRecv = try c.decode(UInt64.self, forKey: .bytesRecv)
+        docHash = try c.decode(String.self, forKey: .docHash)
+        evidenceClass = try c.decode(String.self, forKey: .evidenceClass)
+        verifyOK = try c.decode(Bool.self, forKey: .verifyOK)
+        verifyMessage = try c.decode(String.self, forKey: .verifyMessage)
+        sessionID = try c.decode(String.self, forKey: .sessionID)
+        cutNumber = try c.decode(UInt64.self, forKey: .cutNumber)
+        newEpoch = try c.decodeIfPresent(UInt64.self, forKey: .newEpoch)
+        mayMutateAfter = try c.decode(Bool.self, forKey: .mayMutateAfter)
+        timestamp = try c.decode(Date.self, forKey: .timestamp)
+        evidencePath = try c.decodeIfPresent(String.self, forKey: .evidencePath) ?? ""
+        bundleJSON = ""
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(direction, forKey: .direction)
+        try c.encode(peerName, forKey: .peerName)
+        try c.encode(documentTitle, forKey: .documentTitle)
+        try c.encode(elapsedMS, forKey: .elapsedMS)
+        try c.encode(bytesSent, forKey: .bytesSent)
+        try c.encode(bytesRecv, forKey: .bytesRecv)
+        try c.encode(docHash, forKey: .docHash)
+        try c.encode(evidenceClass, forKey: .evidenceClass)
+        try c.encode(verifyOK, forKey: .verifyOK)
+        try c.encode(verifyMessage, forKey: .verifyMessage)
+        try c.encode(sessionID, forKey: .sessionID)
+        try c.encode(cutNumber, forKey: .cutNumber)
+        try c.encodeIfPresent(newEpoch, forKey: .newEpoch)
+        try c.encode(mayMutateAfter, forKey: .mayMutateAfter)
+        try c.encode(timestamp, forKey: .timestamp)
+        try c.encode(evidencePath, forKey: .evidencePath)
+    }
 
     var totalBytes: UInt64 { bytesSent + bytesRecv }
     var shortHash: String { String(docHash.prefix(12)) }
@@ -532,6 +647,7 @@ enum StudioError: LocalizedError, Sendable {
     case importIncomplete(String)
     case digestMismatch(expected: String, actual: String)
     case invalidDocumentJSON
+    case incompatibleDescriptor(String)
     case oracleDisagreed(String)
     case authorityInvariantViolated(String)
     case evidenceVerificationFailed(String)
@@ -556,6 +672,8 @@ enum StudioError: LocalizedError, Sendable {
             return "Verification failed — the received canvas was rejected."
         case .invalidDocumentJSON:
             return "The received canvas couldn't be read."
+        case .incompatibleDescriptor(let detail):
+            return "Incoming hand-off wasn't a valid Studio canvas (\(detail))."
         case .oracleDisagreed:
             return "The canvas state couldn't be verified after transfer."
         case .authorityInvariantViolated:

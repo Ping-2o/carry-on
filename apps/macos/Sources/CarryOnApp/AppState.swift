@@ -152,6 +152,48 @@ final class ArmedSession: Identifiable {
     }
 }
 
+/// One completed (or failed) file relay persisted to `history.json` so History
+/// survives quitting and reopening Carry-On.
+struct PersistedFileRelay: Codable, Identifiable, Equatable, Sendable {
+    var id: UUID
+    var fileName: String
+    var fileSizeBytes: UInt64
+    var destinationName: String
+    var succeeded: Bool
+    var openedOnDevice: Bool
+    var timestamp: Date
+}
+
+private enum RelayHistoryPersistence {
+    static func historyURL() -> URL? {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
+        let dir = base.appendingPathComponent("CarryOn", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("history.json", isDirectory: false)
+    }
+
+    static func load() -> [PersistedFileRelay] {
+        guard let url = historyURL(),
+              let data = try? Data(contentsOf: url) else {
+            return []
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([PersistedFileRelay].self, from: data)) ?? []
+    }
+
+    static func save(_ items: [PersistedFileRelay]) {
+        guard let url = historyURL() else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        guard let data = try? encoder.encode(items) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+}
+
 /// File relay model: seals a chosen file and transfers it to a nearby or manual receiver.
 @MainActor
 @Observable
@@ -169,6 +211,7 @@ final class CarryModel {
     var armedSessions: [ArmedSession] = []
     var selectedArmedID: UUID?
     var sourcePinHex = ""
+    private(set) var persistedFileHistory: [PersistedFileRelay] = []
 
     var fileURL: URL? {
         didSet { UserDefaults.standard.set(fileURL?.path, forKey: "carryon.handoff.lastFile") }
@@ -197,6 +240,9 @@ final class CarryModel {
             fileURL = URL(fileURLWithPath: p)
         }
         receiverAddr = d.string(forKey: "carryon.handoff.lastAddr") ?? ""
+        if !UIFixtures.isActive && !SnapshotRenderer.isActive {
+            persistedFileHistory = RelayHistoryPersistence.load()
+        }
     }
 
     var selectedArmed: ArmedSession? {
@@ -204,6 +250,9 @@ final class CarryModel {
     }
 
     var hasPairedRecords: Bool {
+        if let topo = appTopology {
+            return topo.records.contains { !$0.revoked }
+        }
         let count = (try? SecureStore.loadTrust()?.records().filter { !$0.revoked }.count) ?? 0
         return count > 0
     }
@@ -287,11 +336,24 @@ final class CarryModel {
         sessionState = .importing
         defer { if runToken == token { running = false } }
 
-        let identity = appTopology?.localIdentity ?? armed.prepared.identity
+        let resolvedIdentity: DeviceIdentity?
+        if let topo = appTopology {
+            resolvedIdentity = (try? await topo.ensureIdentity()) ?? armed.prepared.identity
+        } else {
+            resolvedIdentity = armed.prepared.identity
+        }
 
         let trustJSON: String?
         if usePairedTrust {
-            guard let store = SecureStore.loadTrust() else {
+            let liveTrust: TrustStore? = {
+                if let topoTrust = appTopology?.trust,
+                   let recs = try? topoTrust.records(),
+                   !recs.isEmpty {
+                    return topoTrust
+                }
+                return SecureStore.loadTrust()
+            }()
+            guard let store = liveTrust else {
                 armed.state = .failed
                 lastError = "No trusted devices paired yet. Pair a device in Devices, or enter a manual PIN."
                 return
@@ -313,7 +375,7 @@ final class CarryModel {
 
         do {
             let prepared = armed.prepared
-            prepared.identity = identity
+            prepared.identity = resolvedIdentity
             let result = try await pipeline.serve(
                 prepared: prepared,
                 receiverAddr: receiverAddr,
@@ -333,6 +395,17 @@ final class CarryModel {
             armed.servedResult = result
             lastResult = result
             evidenceClass = result.evidenceClass
+            recordFileHistory(
+                id: armed.id,
+                fileName: armed.title,
+                fileSizeBytes: UInt64(max(armed.prepared.fileBytes, 0)),
+                destinationName: armed.destinationName ?? (receiverName.isEmpty ? receiverAddr : receiverName),
+                succeeded: true,
+                openedOnDevice: {
+                    if case .ok? = ladderStates[.l1Open] { return true }
+                    return false
+                }()
+            )
         } catch is CancellationError {
             guard runToken == token else { return }
             armed.state = .failed
@@ -346,6 +419,43 @@ final class CarryModel {
             } else {
                 ladderStates[.l0Carry] = .failed(error.localizedDescription)
             }
+            recordFileHistory(
+                id: armed.id,
+                fileName: armed.title,
+                fileSizeBytes: UInt64(max(armed.prepared.fileBytes, 0)),
+                destinationName: armed.destinationName ?? (receiverName.isEmpty ? receiverAddr : receiverName),
+                succeeded: false,
+                openedOnDevice: false
+            )
+        }
+    }
+
+    private func recordFileHistory(
+        id: UUID,
+        fileName: String,
+        fileSizeBytes: UInt64,
+        destinationName: String,
+        succeeded: Bool,
+        openedOnDevice: Bool
+    ) {
+        guard !UIFixtures.isActive else { return }
+        let entry = PersistedFileRelay(
+            id: id,
+            fileName: fileName,
+            fileSizeBytes: fileSizeBytes,
+            destinationName: destinationName,
+            succeeded: succeeded,
+            openedOnDevice: openedOnDevice,
+            timestamp: Date()
+        )
+        persistedFileHistory.removeAll { $0.id == id }
+        persistedFileHistory.insert(entry, at: 0)
+        if persistedFileHistory.count > 40 {
+            persistedFileHistory = Array(persistedFileHistory.prefix(40))
+        }
+        let snapshot = persistedFileHistory
+        Task.detached(priority: .utility) {
+            RelayHistoryPersistence.save(snapshot)
         }
     }
 
@@ -399,6 +509,10 @@ final class TopologyModel {
 
     var trust: TrustStore?
     private(set) var records: [TrustRecord] = []
+    /// Fired whenever paired/revoked trust changes so listeners reload immediately.
+    var onTrustChanged: (() -> Void)?
+
+    private var identityTask: Task<DeviceIdentity, Error>?
     private var trustJSON: String {
         didSet { UserDefaults.standard.set(trustJSON, forKey: "carryon.trust.json") }
     }
@@ -406,24 +520,48 @@ final class TopologyModel {
     init() {
         if let t = SecureStore.loadTrust(), let j = try? t.toJSON() {
             trustJSON = j
+            trust = t
         } else {
-            trustJSON = UserDefaults.standard.string(forKey: "carryon.trust.json") ?? "{\"peers\":{}}"
-            if let t = try? TrustStore.fromJSON(trustJSON) {
+            let fallback = UserDefaults.standard.string(forKey: "carryon.trust.json") ?? "{\"peers\":{}}"
+            trustJSON = fallback
+            if let t = try? TrustStore.fromJSON(fallback) {
                 trust = t
-                persistTrust()
+                if ((try? t.records())?.isEmpty == false) {
+                    try? SecureStore.saveTrust(json: fallback)
+                }
             }
         }
         reloadTrust()
-        Task { await makeIdentity() }
+        if !UIFixtures.isActive && !SnapshotRenderer.isActive {
+            Task { [weak self] in
+                _ = try? await self?.ensureIdentity()
+            }
+        }
     }
 
-    private func makeIdentity() async {
+    /// Single-flight authoritative `DeviceIdentity` loader shared by Pairing,
+    /// Studio listener, Studio sender, and File hand-off so every subsystem
+    /// always presents the exact same TLS certificate and fingerprint.
+    func ensureIdentity() async throws -> DeviceIdentity {
+        if let existing = localIdentity {
+            return existing
+        }
+        if let inflight = identityTask {
+            return try await inflight.value
+        }
+        let deviceName = Host.current().localizedName ?? "carryon-mac"
+        let task = Task.detached(priority: .userInitiated) { () throws -> DeviceIdentity in
+            try SecureStore.loadOrCreateIdentity(name: deviceName)
+        }
+        identityTask = task
         do {
-            let id = try SecureStore.loadOrCreateIdentity(name: Host.current().localizedName ?? "carryon-mac")
+            let id = try await task.value
             localIdentity = id
-            localPin = try id.pinHex()
+            localPin = (try? id.pinHex()) ?? ""
+            return id
         } catch {
-            localPin = ""
+            identityTask = nil
+            throw error
         }
     }
 
@@ -445,12 +583,11 @@ final class TopologyModel {
     func recordPairing(name: String, pinHex: String, utc: String) {
         let baseJSON = trustJSON.isEmpty ? "{\"peers\":{}}" : trustJSON
         guard let merged = try? TrustStore.fromJSON(baseJSON) else { return }
-        let persisted = (try? merged.records()) ?? []
-        if persisted.first(where: { $0.pin_hex == pinHex })?.revoked == true { return }
         _ = try? merged.pair(name: name, pinHex: pinHex, utc: utc)
         trust = merged
         persistTrust()
         records = (try? merged.records()) ?? []
+        onTrustChanged?()
     }
 
     func absorbPairing(localJSON: String, remoteJSON: String) {
@@ -466,10 +603,9 @@ final class TopologyModel {
             }
         }
         trust = merged
-        if let json = try? merged.toJSON() {
-            trustJSON = json
-        }
+        persistTrust()
         records = (try? merged.records()) ?? []
+        onTrustChanged?()
     }
 
     func revoke(_ record: TrustRecord) {
@@ -477,10 +613,11 @@ final class TopologyModel {
         _ = try? trust.revoke(pinHex: record.pin_hex)
         persistTrust()
         records = (try? trust.records()) ?? []
+        onTrustChanged?()
     }
 }
 
-/// Device pairing flow: QR + 6-digit code, verification match, Keychain trust persistence.
+/// Device pairing flow: QR + 6-digit code, verification match, secure trust persistence.
 @MainActor
 @Observable
 final class PairingModel {
@@ -501,6 +638,18 @@ final class PairingModel {
     private var confirmDecision: CheckedContinuation<Bool, Never>?
 
     func log(_ s: String) { events.append(s) }
+
+    func armDestinationWhenReady(topology: TopologyModel) async {
+        do {
+            _ = try await topology.ensureIdentity()
+            if armed == nil {
+                armDestination(topology: topology)
+            }
+        } catch {
+            result = "Couldn't initialize device identity: \(error.localizedDescription)"
+            resultIsSuccess = false
+        }
+    }
 
     func armDestination(topology: TopologyModel) {
         guard let identity = topology.localIdentity else {
@@ -526,10 +675,19 @@ final class PairingModel {
     }
 
     func awaitPairing(topology: TopologyModel) {
-        guard let armed, let identity = topology.localIdentity, !isWaitingForPeer else { return }
+        guard let armed, !isWaitingForPeer else { return }
         isWaitingForPeer = true
         result = nil
         Task {
+            let identity: DeviceIdentity
+            do {
+                identity = try await topology.ensureIdentity()
+            } catch {
+                self.isWaitingForPeer = false
+                self.result = "Couldn't load device identity: \(error.localizedDescription)"
+                self.resultIsSuccess = false
+                return
+            }
             let state = await PairingFlow.awaitPairing(armed: armed, identity: identity) { step in
                 await self.userConfirm(step)
             } onEvent: { [weak self] line in
@@ -542,11 +700,6 @@ final class PairingModel {
     }
 
     func joinDestination(topology: TopologyModel) {
-        guard let identity = topology.localIdentity else {
-            result = "Device identity is still starting up. Try again in a moment."
-            resultIsSuccess = false
-            return
-        }
         let addr = srcAddr.trimmingCharacters(in: .whitespacesAndNewlines)
         let code = srcCode.trimmingCharacters(in: .whitespacesAndNewlines)
         let payload = srcPayload.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -554,6 +707,16 @@ final class PairingModel {
         isWaitingForPeer = true
         result = nil
         Task {
+            let identity: DeviceIdentity
+            do {
+                identity = try await topology.ensureIdentity()
+            } catch {
+                self.isWaitingForPeer = false
+                self.role = .idle
+                self.result = "Couldn't load device identity: \(error.localizedDescription)"
+                self.resultIsSuccess = false
+                return
+            }
             let state = await PairingFlow.joinDestination(
                 identity: identity,
                 addr: addr,
@@ -637,8 +800,14 @@ final class AppState {
         carry.appTopology = topology
         studio.topology = topology
         studio.discovery = discovery
+        topology.onTrustChanged = { [weak self] in
+            self?.studio.refreshTrustAndWakeListener()
+        }
         studio.onEvidence = { [weak self] json in
             self?.evidenceJSON = json
+        }
+        studio.onReceivedCanvas = { [weak self] in
+            self?.pane = .studio
         }
     }
 
@@ -668,7 +837,7 @@ final class AppState {
         case devices = "Devices"
         case history = "History"
 
-        var id: String { rawValue }
+        var id: Self { self }
         var title: String { rawValue }
 
         var symbol: String {

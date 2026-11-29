@@ -93,6 +93,9 @@ import com.google.zxing.qrcode.QRCodeWriter
 import dev.carryon.kit.pairingPayloadParse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 
 private enum class PairingMode(val label: String) {
     ScanMac("Scan Mac's QR"),
@@ -169,6 +172,9 @@ fun PairingScreen() {
     var arming by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var awaiting by remember { mutableStateOf<PairingState.AwaitingConfirm?>(null) }
+    var confirmDecision by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    val acceptInFlight = remember { AtomicBoolean(false) }
+    val disposed = remember { AtomicBoolean(false) }
     var banner by remember { mutableStateOf<PairingBanner?>(null) }
     var srcAddr by remember { mutableStateOf("") }
     var srcCode by remember { mutableStateOf("") }
@@ -176,22 +182,49 @@ fun PairingScreen() {
     var scannedPeerName by remember { mutableStateOf<String?>(null) }
     var scanning by remember { mutableStateOf(false) }
 
+    fun releaseArmedSafely(target: PairingArmed?) {
+        if (target == null) return
+        if (!acceptInFlight.get()) {
+            runCatching { target.close() }
+        } else {
+            // Never close a Listener underneath a blocked JNI Session.acceptPairing
+            // (UAF!). Instead nudge 127.0.0.1:<port> so acceptPairing returns and
+            // closes the listener cleanly in its finally block.
+            val port = target.wireAddr.substringAfterLast(':').toIntOrNull() ?: 0
+            if (port > 0) {
+                Thread {
+                    runCatching {
+                        Socket().use { s -> s.connect(InetSocketAddress("127.0.0.1", port), 400) }
+                    }
+                }.apply { isDaemon = true }.start()
+            }
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
-            runCatching { armed?.close() }
+            disposed.set(true)
+            confirmDecision?.complete(false)
+            confirmDecision = null
+            releaseArmedSafely(armed)
             armed = null
         }
     }
 
     fun armThisPhone() {
-        if (arming || armed != null) return
+        if (arming || armed != null || disposed.get()) return
         arming = true
         banner = null
         scope.launch {
             try {
                 val card = topology.ensureLoaded() ?: return@launch
                 val id = topology.durableIdentity() ?: return@launch
-                armed = PairingFlow.armDestination(id, card.deviceName)
+                val fresh = PairingFlow.armDestination(id, card.deviceName)
+                if (disposed.get() || mode != PairingMode.ShowMine) {
+                    runCatching { fresh.close() }
+                } else {
+                    armed = fresh
+                }
             } catch (e: Exception) {
                 banner = PairingBanner("Couldn't prepare QR code: ${e.message ?: "try again"}", isSuccess = false)
             } finally {
@@ -205,7 +238,9 @@ fun PairingScreen() {
             scanning = false
             armThisPhone()
         } else {
-            runCatching { armed?.close() }
+            confirmDecision?.complete(false)
+            confirmDecision = null
+            releaseArmedSafely(armed)
             armed = null
         }
     }
@@ -467,7 +502,11 @@ fun PairingScreen() {
                     Column(verticalArrangement = Arrangement.spacedBy(Space.m)) {
                         OutlinedTextField(
                             value = srcAddr,
-                            onValueChange = { srcAddr = it },
+                            onValueChange = {
+                                srcAddr = it
+                                srcPayload = ""
+                                scannedPeerName = null
+                            },
                             label = { Text("Mac address (e.g. 192.168.1.20:48961)") },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
@@ -475,7 +514,11 @@ fun PairingScreen() {
                         )
                         OutlinedTextField(
                             value = srcCode,
-                            onValueChange = { srcCode = it.take(12) },
+                            onValueChange = {
+                                srcCode = it.take(12)
+                                srcPayload = ""
+                                scannedPeerName = null
+                            },
                             label = { Text("6-digit code") },
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
@@ -485,6 +528,7 @@ fun PairingScreen() {
                             text = if (busy) "Connecting…" else "Connect & Pair",
                             onClick = {
                                 scope.launch {
+                                    val card = topology.ensureLoaded()
                                     val id = topology.durableIdentity() ?: run {
                                         banner = PairingBanner("Device identity is still starting. Try again in a moment.", isSuccess = false)
                                         return@launch
@@ -504,13 +548,27 @@ fun PairingScreen() {
                                                 decision.await()
                                             },
                                             onEvent = {},
+                                            localDeviceName = card?.deviceName ?: (android.os.Build.MODEL ?: "carryon-android"),
                                         )
                                         awaiting = null
+                                        confirmDecision = null
                                         when (state) {
                                             is PairingState.Paired -> {
-                                                topology.recordPairing(state.peerName, state.peerPin, PairingFlow.utcNow())
+                                                val resolvedName = state.peerName
+                                                    .takeUnless { it.isBlank() || it == "destination" }
+                                                    ?: scannedPeerName
+                                                    ?: "Mac"
+                                                val saved = topology.recordPairingAsync(
+                                                    resolvedName,
+                                                    state.peerPin,
+                                                    PairingFlow.utcNow(),
+                                                )
                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                banner = PairingBanner("Paired with ${state.peerName}. You're ready for one-tap handoffs.", isSuccess = true)
+                                                banner = if (saved) {
+                                                    PairingBanner("Paired with $resolvedName. You're ready for one-tap handoffs.", isSuccess = true)
+                                                } else {
+                                                    PairingBanner("Paired with $resolvedName for this session, but secure storage could not save it.", isSuccess = false)
+                                                }
                                                 srcAddr = ""
                                                 srcCode = ""
                                                 srcPayload = ""
@@ -526,6 +584,7 @@ fun PairingScreen() {
                                         }
                                     } catch (e: Exception) {
                                         awaiting = null
+                                        confirmDecision = null
                                         banner = PairingBanner("Couldn't reach that device: ${e.message ?: "check Wi-Fi and address"}", isSuccess = false)
                                     } finally {
                                         busy = false
@@ -599,6 +658,7 @@ fun PairingScreen() {
                                     onClick = {
                                         busy = true
                                         banner = null
+                                        acceptInFlight.set(true)
                                         scope.launch {
                                             try {
                                                 val state = PairingFlow.awaitPairing(
@@ -612,30 +672,50 @@ fun PairingScreen() {
                                                     onEvent = {},
                                                 )
                                                 awaiting = null
+                                                confirmDecision = null
                                                 when (state) {
                                                     is PairingState.Paired -> {
-                                                        topology.recordPairing(state.peerName, state.peerPin, PairingFlow.utcNow())
+                                                        val saved = topology.recordPairingAsync(
+                                                            state.peerName,
+                                                            state.peerPin,
+                                                            PairingFlow.utcNow(),
+                                                        )
                                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                        banner = PairingBanner("Paired with ${state.peerName}. You're ready for one-tap handoffs.", isSuccess = true)
+                                                        banner = if (saved) {
+                                                            PairingBanner("Paired with ${state.peerName}. You're ready for one-tap handoffs.", isSuccess = true)
+                                                        } else {
+                                                            PairingBanner("Paired with ${state.peerName} for this session, but secure storage could not save it.", isSuccess = false)
+                                                        }
                                                     }
                                                     is PairingState.Refused -> {
-                                                        banner = PairingBanner("Pairing declined: ${state.why}", isSuccess = false)
+                                                        if (!disposed.get()) {
+                                                            banner = PairingBanner("Pairing declined: ${state.why}", isSuccess = false)
+                                                        }
                                                     }
                                                     PairingState.Cancelled -> {
-                                                        banner = PairingBanner("Pairing canceled. Nothing was saved.", isSuccess = false)
+                                                        if (!disposed.get()) {
+                                                            banner = PairingBanner("Pairing canceled. Nothing was saved.", isSuccess = false)
+                                                        }
                                                     }
                                                     else -> Unit
                                                 }
-                                                runCatching { armed?.close() }
-                                                armed = null
-                                                armThisPhone()
                                             } catch (e: Exception) {
                                                 awaiting = null
-                                                banner = PairingBanner("Connection ended: ${e.message ?: "try again"}", isSuccess = false)
-                                                runCatching { armed?.close() }
-                                                armed = null
+                                                confirmDecision = null
+                                                if (!disposed.get()) {
+                                                    banner = PairingBanner("Connection ended: ${e.message ?: "try again"}", isSuccess = false)
+                                                }
                                             } finally {
+                                                acceptInFlight.set(false)
+                                                // Safe to close listener ONLY after awaitPairing has returned.
+                                                runCatching { activeArmed.close() }
+                                                if (armed === activeArmed) {
+                                                    armed = null
+                                                }
                                                 busy = false
+                                                if (!disposed.get() && mode == PairingMode.ShowMine) {
+                                                    armThisPhone()
+                                                }
                                             }
                                         }
                                     },
@@ -653,6 +733,3 @@ fun PairingScreen() {
         }
     }
 }
-
-/** Pending user decision for the active mutual-confirmation step (one at a time). */
-private var confirmDecision: CompletableDeferred<Boolean>? = null

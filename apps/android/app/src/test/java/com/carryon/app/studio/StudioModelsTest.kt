@@ -243,4 +243,49 @@ class StudioModelsTest {
         assertTrue(physicalReceipt.disclosure().contains("PHYSICAL"))
         assertTrue(physicalReceipt.disclosure().contains("NOT a supported platform"))
     }
+
+    @Test
+    fun persistedState_jsonAndAtomicFileRoundTrip() {
+        val original = StudioPersistedState(
+            document = CanvasDocument(
+                v = 1,
+                id = "studio-canvas-7",
+                title = "Kitchen Remodel",
+                note = "Check counter overhang",
+                bg = "#FFFFFF",
+                tool = StudioTool(color = "#FF4F17", width = 0.018, kind = StudioToolKind.MARKER),
+                strokes = listOf(
+                    CanvasStroke(
+                        id = "s-4",
+                        color = "#FF4F17",
+                        width = 0.018,
+                        kind = StudioToolKind.MARKER,
+                        points = listOf(CanvasPoint(0.2, 0.3), CanvasPoint(0.8, 0.7)),
+                    ),
+                ),
+                revision = 9L,
+                lastEditor = "Pixel 9",
+            ),
+            authority = StudioAuthority.ReadOnly(heldBy = "MacBook Pro", epoch = 3L),
+            lastPeerName = "MacBook Pro",
+            lastPeerAddr = "192.168.1.20:48961",
+            manualAddr = "",
+            manualPin = "",
+        )
+
+        val tmpFile = java.io.File.createTempFile("studio-state-test", ".json")
+        try {
+            StudioPersistedState.saveTo(tmpFile, original)
+            val loaded = StudioPersistedState.loadFrom(tmpFile)
+            assertEquals(original, loaded)
+        } finally {
+            tmpFile.delete()
+        }
+    }
+
+    @Test
+    fun extractHostLabel_handlesIpv4AndBracketedIpv6() {
+        assertEquals("192.168.1.20", StudioValidation.extractHostLabel("192.168.1.20:48961"))
+        assertEquals("2001:db8::1", StudioValidation.extractHostLabel("[2001:db8::1]:48961"))
+    }
 }

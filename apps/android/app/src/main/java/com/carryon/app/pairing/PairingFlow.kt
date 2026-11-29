@@ -34,6 +34,7 @@
  */
 package com.carryon.app.pairing
 
+import android.os.Build
 import dev.carryon.kit.Identity
 import dev.carryon.kit.Listener
 import dev.carryon.kit.Session
@@ -196,8 +197,10 @@ object PairingFlow {
         payloadUri: String?,
         confirm: suspend (PairingState.AwaitingConfirm) -> Boolean,
         onEvent: (String) -> Unit = {},
+        localDeviceName: String = (Build.MODEL ?: "carryon-android").take(24).ifBlank { "carryon-android" },
     ): PairingState = withContext(Dispatchers.IO) {
         var destPin: String?
+        var destName = "destination"
         var pinnedDest: Trust? = null
         if (payloadUri != null) {
             val payload = pairingPayloadParse(payloadUri)
@@ -209,6 +212,7 @@ object PairingFlow {
             t.pair(payload.deviceName, payload.pinHex, utcNow())
             pinnedDest = t
             destPin = payload.pinHex
+            destName = payload.deviceName.ifBlank { "Mac" }
             onEvent("QR payload pinned ${payload.deviceName} (${destPin.take(16)}…) — normal pinned connect")
         } else {
             destPin = null
@@ -224,21 +228,23 @@ object PairingFlow {
         } catch (e: Exception) {
             onEvent("connect failed: ${e.message}")
             return@withContext PairingState.Refused(e.message ?: "connect failed")
+        } finally {
+            runCatching { pinnedDest?.close() }
         }
-        pinnedDest?.close()
         wire.use {
             val dstPin = destPin ?: it.peerPinHex()
 
-            // Round 1: send name + code echo (data only, §3.8).
+            // Round 1: send real device name + code echo (data only, §3.8).
+            val safeLocalName = localDeviceName.replace("=", "").trim().take(24).ifEmpty { "carryon-android" }
             val hello = JSONArray()
-                .put("name=carryon-android") // TODO stage-6: the real device name rendezvous
+                .put("name=$safeLocalName")
                 .put("code=$code")
             it.clientNegotiate(hello.toString())
 
             // Compute + show the SAME verification string the destination shows.
             val vs = pairingVerificationString(identity.pinHex(), dstPin)
             onEvent("verification string: $vs — confirm on BOTH devices (§18.4.4-5)")
-            if (!confirm(PairingState.AwaitingConfirm("destination", dstPin, vs))) {
+            if (!confirm(PairingState.AwaitingConfirm(destName, dstPin, vs))) {
                 onEvent("user declined → session closed, nothing pinned")
                 return@use PairingState.Cancelled
             }
@@ -250,7 +256,7 @@ object PairingFlow {
                 val accepted = JSONArray(it.clientNegotiate("""["$CONFIRMED"]"""))
                 val features = List(accepted.length()) { accepted.getString(it) }
                 if (ACCEPTED in features) {
-                    PairingState.Paired("destination", dstPin, vs)
+                    PairingState.Paired(destName, dstPin, vs)
                 } else {
                     PairingState.Refused("destination did not accept")
                 }

@@ -6,6 +6,7 @@
  * footer — zero developer or debug chrome.
  */
 
+import AppKit
 import SwiftUI
 
 struct RootView: View {
@@ -23,6 +24,19 @@ struct RootView: View {
         .frame(minWidth: 980, minHeight: 660)
         .onAppear {
             showOnboarding = !onboardingDone && !UIFixtures.isActive
+            if !UIFixtures.isActive {
+                app.discovery.startBrowsing()
+                app.studio.activateStudio()
+                app.studio.syncSelectedPeer(from: app.nearbyDevices)
+            }
+        }
+        .onChange(of: app.nearbyDevices) { _, newPeers in
+            if !UIFixtures.isActive {
+                app.studio.syncSelectedPeer(from: newPeers)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            app.studio.saveStateNow(synchronous: true)
         }
         .sheet(isPresented: $showOnboarding, onDismiss: { onboardingDone = true }) {
             OnboardingView { showOnboarding = false }
@@ -47,18 +61,19 @@ private struct SidebarView: View {
     @Environment(AppState.self) private var app
 
     var body: some View {
-        List(selection: Binding(get: { app.pane }, set: { app.pane = $0 ?? .studio })) {
+        @Bindable var app = app
+        List(selection: $app.pane) {
             ForEach(AppState.Pane.allCases) { pane in
                 let isSelected = app.pane == pane
-                NavigationLink(value: pane) {
-                    Label {
-                        Text(pane.title)
-                            .font(.body.weight(isSelected ? .semibold : .regular))
-                    } icon: {
-                        Image(systemName: isSelected ? pane.activeSymbol : pane.symbol)
-                            .font(.body.weight(.medium))
-                    }
+                Label {
+                    Text(pane.title)
+                        .font(.body.weight(isSelected ? .semibold : .regular))
+                } icon: {
+                    Image(systemName: isSelected ? pane.activeSymbol : pane.symbol)
+                        .font(.body.weight(.medium))
                 }
+                .tag(pane)
+                .contentShape(Rectangle())
                 .badge(badge(for: pane))
             }
         }

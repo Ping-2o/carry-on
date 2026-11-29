@@ -25,8 +25,10 @@
 package com.carryon.app.studio
 
 import android.os.Build
+import android.util.Log
 import com.carryon.app.discovery.NsdDiscovery
 import com.carryon.app.handoff.HandoffFlow
+import com.carryon.app.ui.SessionRow
 import com.carryon.app.ui.TopologyStore
 import dev.carryon.kit.Core
 import dev.carryon.kit.CoreException
@@ -59,6 +61,8 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -71,23 +75,94 @@ class StudioRunner(
     private val baseDir: File,
     private val topology: TopologyStore,
     private val discovery: NsdDiscovery,
+    private val stateDir: File = baseDir,
 ) {
     private val _state = MutableStateFlow(StudioUiState())
     val state: StateFlow<StudioUiState> = _state.asStateFlow()
 
     private val lifecycleMutex = Mutex()
     private val transferMutex = Mutex()
+    private val persistMutex = Mutex()
 
     // Bound once and reused across screen visits so we never close a Listener
     // while a worker thread is blocked inside Session.accept.
     private var listener: Listener? = null
-    private var listenerPort: Int = 0
+    @Volatile private var listenerPort: Int = 0
     private val acceptLoopRunning = AtomicBoolean(false)
+    private val trustRefreshPending = AtomicBoolean(false)
     private val observersStarted = AtomicBoolean(false)
+    private val restoredOnce = AtomicBoolean(false)
+
+    @Volatile private var lastPeerName: String = ""
+    @Volatile private var lastPeerAddr: String = ""
 
     private val workSeq = AtomicLong(0)
     private val strokeSeq = AtomicInteger(1)
     private val canvasSeq = AtomicInteger(1)
+
+    /* ---- durable Studio state continuity (filesDir/studio_state.json) ------ */
+
+    private fun stateFile(): File = File(stateDir, StudioPersistedState.FILENAME)
+
+    /**
+     * Restore last canvas, tool, authority, and peer preference from `filesDir`
+     * on cold start. Safe to call multiple times (runs once).
+     */
+    fun restorePersistedState() {
+        if (!restoredOnce.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            val saved = StudioPersistedState.loadFrom(stateFile()) ?: return@launch
+            lastPeerName = saved.lastPeerName
+            lastPeerAddr = saved.lastPeerAddr
+            bumpStrokeSeqPast(saved.document.strokes)
+            _state.update { st ->
+                // Never overwrite edits if the user already drew or received a canvas.
+                if (st.document.strokes.isNotEmpty() || st.lastReceipt != null) {
+                    st
+                } else {
+                    st.copy(
+                        document = saved.document,
+                        authority = saved.authority,
+                        manualAddr = saved.manualAddr,
+                        manualPin = saved.manualPin,
+                    )
+                }
+            }
+            if (listener != null && hasReceiverTrust()) {
+                maybeStartAcceptLoop()
+            }
+        }
+    }
+
+    private fun schedulePersist() {
+        val snap = _state.value
+        val selectedPeer = snap.selectedPeer
+        val peerName = selectedPeer?.name ?: lastPeerName
+        val peerAddr = selectedPeer?.address ?: lastPeerAddr
+        val persisted = StudioPersistedState(
+            document = snap.document,
+            authority = snap.authority,
+            lastPeerName = peerName,
+            lastPeerAddr = peerAddr,
+            manualAddr = snap.manualAddr,
+            manualPin = snap.manualPin,
+        )
+        scope.launch(Dispatchers.IO) {
+            persistMutex.withLock {
+                runCatching { StudioPersistedState.saveTo(stateFile(), persisted) }
+                    .onFailure { e -> Log.w(TAG, "persist studio state failed: ${e.message}") }
+            }
+        }
+    }
+
+    private fun bumpStrokeSeqPast(strokes: List<CanvasStroke>) {
+        var maxNum = strokeSeq.get()
+        for (s in strokes) {
+            val n = s.id.removePrefix("s-").toIntOrNull()
+            if (n != null && n >= maxNum) maxNum = n + 1
+        }
+        strokeSeq.updateAndGet { cur -> maxOf(cur, maxNum) }
+    }
 
     /* ---- screen lifecycle -------------------------------------------------- */
 
@@ -98,6 +173,7 @@ class StudioRunner(
      * loop once at least one trusted peer (or valid manual pin) exists.
      */
     fun onScreenActive() {
+        restorePersistedState()
         startObserversIfNeeded()
         scope.launch {
             lifecycleMutex.withLock {
@@ -108,7 +184,7 @@ class StudioRunner(
                     val fullPin = withContext(Dispatchers.IO) { id.pinHex() }
                     val shortPin = fullPin.take(16) + "…"
                     val deviceName = card?.deviceName ?: defaultDeviceName()
-                    val trustedCount = topology.durableTrust()?.records()?.count { !it.revoked } ?: 0
+                    val trustedCount = topology.trust.value.count { !it.revoked }
 
                     if (listener == null) {
                         val bound = withContext(Dispatchers.IO) { Listener.bind("0.0.0.0:0") }
@@ -119,11 +195,14 @@ class StudioRunner(
                     val port = listenerPort
                     val host = withContext(Dispatchers.IO) { HandoffFlow.siteLocalIpv4() } ?: "0.0.0.0"
                     val listenAddr = if (port > 0) "$host:$port" else ""
+                    if (listenAddr.isNotBlank()) {
+                        topology.setListenerAddr(listenAddr)
+                    }
 
                     if (port > 0) {
-                        discovery.advertise(port = port)
+                        discovery.advertise(port = port, owner = DISCOVERY_OWNER)
                     }
-                    discovery.startBrowse()
+                    discovery.startBrowse(owner = DISCOVERY_OWNER)
 
                     _state.update { st ->
                         st.copy(
@@ -155,38 +234,56 @@ class StudioRunner(
     }
 
     /**
-     * Called when leaving the Studio screen. Stops NSD advertising/browsing
-     * to conserve battery; intentionally keeps the TLS [listener] alive so an
-     * in-flight `Session.accept` never suffers a use-after-free.
+     * Called when leaving the Studio screen. Releases only Studio's NSD
+     * advertising/browsing ownership; intentionally keeps the TLS [listener]
+     * alive so an in-flight `Session.accept` never suffers a use-after-free.
      */
     fun onScreenInactive() {
-        discovery.stop()
+        discovery.stopAdvertise(DISCOVERY_OWNER)
+        discovery.stopBrowse(DISCOVERY_OWNER)
     }
 
     private fun startObserversIfNeeded() {
         if (!observersStarted.compareAndSet(false, true)) return
         scope.launch {
+            var lastTrustSig: List<Pair<String, Boolean>>? = null
             topology.trust.collect { records ->
                 val activeCount = records.count { !it.revoked }
+                val sig = records.map { it.pinHex to it.revoked }.sortedBy { it.first }
+                val changed = lastTrustSig != null && lastTrustSig != sig
+                lastTrustSig = sig
+
                 _state.update { it.copy(trustedPeerCount = activeCount) }
-                if (activeCount > 0 && listener != null) {
-                    maybeStartAcceptLoop()
+                if (listener != null) {
+                    if (acceptLoopRunning.get()) {
+                        if (changed) {
+                            // Wake the blocked Session.accept so it immediately re-clones
+                            // the updated TrustStore (newly paired or revoked peer).
+                            refreshAcceptLoopTrust()
+                        }
+                    } else if (hasReceiverTrust()) {
+                        maybeStartAcceptLoop()
+                    }
                 }
             }
         }
         scope.launch {
             discovery.state.collect { d ->
                 val selfName = d.advertisedName
+                val selfId = discovery.localInstanceId
                 val trustedNames = topology.trust.value
                     .filter { !it.revoked }
                     .map { it.deviceName.lowercase() }
                     .toSet()
                 val peers = d.peers
                     .filter { p ->
-                        p.host.isNotBlank() && p.port > 0 && p.serviceName != selfName
+                        p.host.isNotBlank() &&
+                            p.port > 0 &&
+                            p.serviceName != selfName &&
+                            p.instanceId != selfId
                     }
                     .map { p ->
-                        val addr = "${p.host}:${p.port}"
+                        val addr = p.dialAddress
                         val isTrusted = trustedNames.isNotEmpty() &&
                             trustedNames.any { tn ->
                                 p.serviceName.lowercase().contains(tn) || tn.contains(p.serviceName.lowercase())
@@ -201,10 +298,36 @@ class StudioRunner(
                     }
                 _state.update { st ->
                     val keptSelection = st.selectedPeerId?.takeIf { id -> peers.any { it.id == id } }
+                    val rememberedMatch = if (keptSelection == null && (lastPeerAddr.isNotBlank() || lastPeerName.isNotBlank())) {
+                        peers.firstOrNull {
+                            (lastPeerAddr.isNotBlank() && it.address == lastPeerAddr) ||
+                                (lastPeerName.isNotBlank() && it.name == lastPeerName)
+                        }?.id
+                    } else {
+                        null
+                    }
                     st.copy(
                         nearbyPeers = peers,
-                        selectedPeerId = keptSelection ?: peers.firstOrNull()?.id,
+                        selectedPeerId = keptSelection ?: rememberedMatch ?: peers.firstOrNull()?.id,
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * Nudge a blocked `Session.accept` on `0.0.0.0:<listenerPort>` so the accept
+     * loop immediately re-enters `Session.accept` with a fresh `Trust` snapshot
+     * whenever pairing or revocation changes. Never closes `listener` (zero UAF).
+     */
+    private fun refreshAcceptLoopTrust() {
+        val port = listenerPort
+        if (port <= 0 || !acceptLoopRunning.get()) return
+        trustRefreshPending.set(true)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", port), 500)
                 }
             }
         }
@@ -226,7 +349,7 @@ class StudioRunner(
                         delay(500)
                         continue
                     }
-                    val (activeTrust, isTempTrust) = resolveAcceptTrust() ?: break
+                    val activeTrust = resolveAcceptTrust() ?: break
                     var wire: Session? = null
                     try {
                         wire = Session.accept(lis, id, activeTrust)
@@ -236,7 +359,11 @@ class StudioRunner(
                         throw e
                     } catch (e: CoreException) {
                         runCatching { wire?.close() }
-                        val msg = "incoming rejected (${Err.name(e.code)}): ${e.message}"
+                        if (trustRefreshPending.getAndSet(false)) {
+                            log("receiver: refreshed TLS trust snapshot")
+                            continue
+                        }
+                        val msg = "incoming rejected: ${e.message}"
                         log(msg)
                         _state.update {
                             it.copy(
@@ -247,6 +374,10 @@ class StudioRunner(
                         delay(250)
                     } catch (e: Exception) {
                         runCatching { wire?.close() }
+                        if (trustRefreshPending.getAndSet(false)) {
+                            log("receiver: refreshed TLS trust snapshot")
+                            continue
+                        }
                         val msg = "incoming error: ${e.message}"
                         log(msg)
                         _state.update {
@@ -257,13 +388,16 @@ class StudioRunner(
                         }
                         delay(250)
                     } finally {
-                        if (isTempTrust) {
-                            runCatching { activeTrust.close() }
-                        }
+                        // Always close this per-accept isolated Trust snapshot.
+                        runCatching { activeTrust.close() }
                     }
                 }
             } finally {
                 acceptLoopRunning.set(false)
+                // Handle race where trust arrived just as the loop exited.
+                if (listener != null && hasReceiverTrust()) {
+                    maybeStartAcceptLoop()
+                }
             }
         }
     }
@@ -274,16 +408,29 @@ class StudioRunner(
         return topology.trust.value.any { !it.revoked }
     }
 
-    /** Returns `(trust, isTemporary)` or `null` if zero peers are trusted. */
-    private suspend fun resolveAcceptTrust(): Pair<Trust, Boolean>? {
+    /**
+     * Build a fresh isolated [Trust] snapshot for one `Session.accept` call
+     * (never aliases `TopologyStore`'s native handle). Caller MUST close it.
+     * Returns `null` if zero active non-revoked peers exist.
+     */
+    private suspend fun resolveAcceptTrust(): Trust? {
+        val trustJson = topology.trustJsonSnapshot()
+        val store = runCatching { Trust.fromJson(trustJson) }.getOrNull() ?: return null
         val pin = _state.value.manualPin.trim().lowercase()
         if (StudioValidation.isValidSha256Hex(pin)) {
-            val temp = Trust.empty().apply { pair("peer", pin, utcNow()) }
-            return temp to true
+            val isRevoked = runCatching {
+                store.records().firstOrNull { it.pinHex == pin }?.revoked == true
+            }.getOrDefault(false)
+            if (!isRevoked) {
+                runCatching { store.pair("manual-peer", pin, utcNow()) }
+            }
         }
-        val durable = topology.durableTrust() ?: return null
-        if (durable.records().none { !it.revoked }) return null
-        return durable to false
+        val activeCount = runCatching { store.records().count { !it.revoked } }.getOrDefault(0)
+        if (activeCount <= 0) {
+            runCatching { store.close() }
+            return null
+        }
+        return store
     }
 
     /**
@@ -402,6 +549,7 @@ class StudioRunner(
                 timestampMs = System.currentTimeMillis(),
             )
 
+            bumpStrokeSeqPast(receivedDoc.strokes)
             _state.update { st ->
                 st.copy(
                     document = receivedDoc,
@@ -412,6 +560,18 @@ class StudioRunner(
                     error = null,
                 )
             }
+            topology.recordSession(
+                SessionRow(
+                    sessionId = mirrorSid,
+                    title = receivedDoc.title,
+                    state = if (verifyOk) "ActionReady" else "Inconclusive",
+                    authorityEpoch = newEpoch,
+                    mayMutate = true,
+                    cutNumber = mirrorCut,
+                    role = "received from ${d.from}",
+                ),
+            )
+            schedulePersist()
             log("receiver: continued from ${d.from} in ${elapsedMs}ms (${d.evid.uppercase()}, recv=$recv B, verify=$verifyOk)")
         }
     }
@@ -449,22 +609,32 @@ class StudioRunner(
                 _state.update { it.copy(transferPhase = StudioTransferPhase.SENDING, error = null) }
                 val started = System.nanoTime()
 
-                var tempTrust: Trust? = null
+                var senderTrust: Trust? = null
                 try {
+                    // Always ensure durable identity & trust are loaded before dialing.
+                    val card = topology.ensureLoaded()
                     val id = topology.durableIdentity()
                         ?: throw IllegalStateException("Durable device identity is not ready")
+                    val localName = card?.deviceName ?: snapshot.ownDeviceName
 
-                    val activeTrust: Trust = if (cleanPin.isEmpty()) {
-                        val durable = topology.durableTrust()
-                        if (durable == null || durable.records().none { !it.revoked }) {
-                            throw IllegalStateException("Pair a device first")
+                    // Build a fresh isolated Trust handle on IO so we never alias
+                    // TopologyStore's native handle while Session.accept is running.
+                    val activeTrust: Trust = withContext(Dispatchers.IO) {
+                        if (cleanPin.isEmpty()) {
+                            val json = topology.trustJsonSnapshot()
+                            val store = Trust.fromJson(json)
+                            if (store.records().none { !it.revoked }) {
+                                runCatching { store.close() }
+                                throw IllegalStateException("Pair with $peerName first, or enter its Device ID")
+                            }
+                            store
+                        } else {
+                            Trust.empty().apply { pair("peer", cleanPin, utcNow()) }
                         }
-                        durable
-                    } else {
-                        Trust.empty().apply { pair("peer", cleanPin, utcNow()) }.also { tempTrust = it }
-                    }
+                    }.also { senderTrust = it }
 
-                    val doc = snapshot.document.copy(lastEditor = snapshot.ownDeviceName)
+                    val safeDocId = StudioValidation.sanitizeField(snapshot.document.id, "studio-canvas-1")
+                    val doc = snapshot.document.copy(id = safeDocId, lastEditor = localName)
                     val canvasJson = doc.toJson()
                     val canvasBytes = canvasJson.toByteArray(Charsets.UTF_8)
                     val docHash = StudioValidation.sha256Hex(canvasBytes)
@@ -499,7 +669,7 @@ class StudioRunner(
                                 cut = cut.number,
                                 docHash = docHash,
                                 docId = doc.id,
-                                from = snapshot.ownDeviceName,
+                                from = localName,
                                 rev = doc.revision,
                                 evid = evid,
                             )
@@ -563,6 +733,8 @@ class StudioRunner(
                         }
                     }
 
+                    lastPeerName = peerName
+                    lastPeerAddr = cleanAddr
                     _state.update { st ->
                         st.copy(
                             document = doc,
@@ -576,20 +748,33 @@ class StudioRunner(
                             error = null,
                         )
                     }
+                    topology.recordSession(
+                        SessionRow(
+                            sessionId = receipt.sessionId,
+                            title = doc.title,
+                            state = "ReadOnlyActive",
+                            authorityEpoch = receipt.authorityEpoch,
+                            mayMutate = false,
+                            cutNumber = receipt.cutNumber,
+                            role = "source (sent to $peerName)",
+                        ),
+                    )
+                    schedulePersist()
                     log("sender: relinquished L4 authority to $peerName in ${receipt.elapsedMs}ms (${receipt.evidenceClass.uppercase()}, sent=${receipt.bytesSent} B)")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: CoreException) {
-                    val msg = "Handoff failed (${Err.name(e.code)}): ${e.message}"
+                    val detail = e.message ?: Err.name(e.code)
+                    val msg = "Couldn't pass to $peerName ($cleanAddr): $detail"
                     log(msg)
                     _state.update { it.copy(transferPhase = StudioTransferPhase.IDLE, error = msg) }
                 } catch (e: Exception) {
-                    val msg = e.message ?: "Handoff failed"
+                    val msg = e.message ?: "Handoff to $peerName failed"
                     log("sender error: $msg")
                     _state.update { it.copy(transferPhase = StudioTransferPhase.IDLE, error = msg) }
                 } finally {
-                    // NEVER close borrowed durable trust; close ONLY temporary manual-pin trust.
-                    runCatching { tempTrust?.close() }
+                    // Always close the isolated per-transfer Trust handle.
+                    runCatching { senderTrust?.close() }
                 }
             }
         }
@@ -754,6 +939,7 @@ class StudioRunner(
                         }
                     }
 
+                    bumpStrokeSeqPast(receivedDoc.strokes)
                     _state.update { st ->
                         st.copy(
                             document = receivedDoc,
@@ -764,11 +950,23 @@ class StudioRunner(
                             error = null,
                         )
                     }
+                    topology.recordSession(
+                        SessionRow(
+                            sessionId = receipt.sessionId,
+                            title = receivedDoc.title,
+                            state = if (receipt.evidenceVerified) "ActionReady" else "Inconclusive",
+                            authorityEpoch = receipt.authorityEpoch,
+                            mayMutate = true,
+                            cutNumber = receipt.cutNumber,
+                            role = "demo (local loopback)",
+                        ),
+                    )
+                    schedulePersist()
                     log("local: completed in ${receipt.elapsedMs}ms (LOCAL, SHA-256 verified, evidence=${receipt.evidenceVerified})")
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: CoreException) {
-                    val msg = "Local hand-off failed (${Err.name(e.code)}): ${e.message}"
+                    val msg = "Local hand-off failed: ${e.message ?: Err.name(e.code)}"
                     log(msg)
                     _state.update { it.copy(transferPhase = StudioTransferPhase.IDLE, error = msg) }
                 } catch (e: Exception) {
@@ -784,8 +982,10 @@ class StudioRunner(
 
     fun addStroke(points: List<CanvasPoint>) {
         if (points.isEmpty()) return
+        var mutated = false
         _state.update { st ->
             if (st.isReadOnly) return@update st
+            mutated = true
             val tool = st.document.tool
             val stroke = CanvasStroke(
                 id = "s-${strokeSeq.getAndIncrement()}",
@@ -802,11 +1002,14 @@ class StudioRunner(
                 ),
             )
         }
+        if (mutated) schedulePersist()
     }
 
     fun undo() {
+        var mutated = false
         _state.update { st ->
             if (st.isReadOnly || st.document.strokes.isEmpty()) return@update st
+            mutated = true
             st.copy(
                 document = st.document.copy(
                     strokes = st.document.strokes.dropLast(1),
@@ -815,11 +1018,14 @@ class StudioRunner(
                 ),
             )
         }
+        if (mutated) schedulePersist()
     }
 
     fun clearCanvas() {
+        var mutated = false
         _state.update { st ->
             if (st.isReadOnly || st.document.strokes.isEmpty()) return@update st
+            mutated = true
             st.copy(
                 document = st.document.copy(
                     strokes = emptyList(),
@@ -828,6 +1034,7 @@ class StudioRunner(
                 ),
             )
         }
+        if (mutated) schedulePersist()
     }
 
     fun selectColor(hex: String) {
@@ -841,12 +1048,14 @@ class StudioRunner(
                 ),
             )
         }
+        schedulePersist()
     }
 
     fun selectToolKind(kind: StudioToolKind) {
         _state.update { st ->
             st.copy(document = st.document.copy(tool = st.document.tool.copy(kind = kind)))
         }
+        schedulePersist()
     }
 
     fun selectWidth(width: Double) {
@@ -857,13 +1066,16 @@ class StudioRunner(
                 ),
             )
         }
+        schedulePersist()
     }
 
     fun updateTitle(newTitle: String) {
         val clean = newTitle.trim().take(StudioValidation.MAX_FIELD_LEN)
         if (clean.isEmpty()) return
+        var mutated = false
         _state.update { st ->
             if (st.isReadOnly) return@update st
+            mutated = true
             st.copy(
                 document = st.document.copy(
                     title = clean,
@@ -872,12 +1084,15 @@ class StudioRunner(
                 ),
             )
         }
+        if (mutated) schedulePersist()
     }
 
     fun updateNote(newNote: String) {
         val clean = newNote.take(280)
+        var mutated = false
         _state.update { st ->
             if (st.isReadOnly) return@update st
+            mutated = true
             st.copy(
                 document = st.document.copy(
                     note = clean,
@@ -886,6 +1101,7 @@ class StudioRunner(
                 ),
             )
         }
+        if (mutated) schedulePersist()
     }
 
     /**
@@ -909,17 +1125,36 @@ class StudioRunner(
                 error = null,
             )
         }
+        schedulePersist()
         log("studio: started fresh local canvas ($nextId)")
     }
 
     fun selectPeer(peerId: String?) {
+        val picked = _state.value.nearbyPeers.firstOrNull { it.id == peerId }
+        if (picked != null) {
+            lastPeerName = picked.name
+            lastPeerAddr = picked.address
+        }
         _state.update { it.copy(selectedPeerId = peerId, manualAddr = "") }
+        schedulePersist()
     }
 
     fun updateManualPeer(addr: String, pin: String) {
-        _state.update { it.copy(manualAddr = addr.trim(), manualPin = pin.trim().lowercase()) }
-        if (listener != null && hasReceiverTrust()) {
-            maybeStartAcceptLoop()
+        val cleanAddr = addr.trim()
+        val cleanPin = pin.trim().lowercase()
+        val prevPin = _state.value.manualPin
+        if (cleanAddr.isNotEmpty()) {
+            lastPeerAddr = cleanAddr
+            lastPeerName = StudioValidation.extractHostLabel(cleanAddr).ifEmpty { cleanAddr }
+        }
+        _state.update { it.copy(manualAddr = cleanAddr, manualPin = cleanPin) }
+        schedulePersist()
+        if (listener != null) {
+            if (acceptLoopRunning.get() && prevPin != cleanPin) {
+                refreshAcceptLoopTrust()
+            } else if (hasReceiverTrust()) {
+                maybeStartAcceptLoop()
+            }
         }
     }
 
@@ -972,6 +1207,8 @@ class StudioRunner(
     private fun stamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
     companion object {
+        private const val TAG = "CarryOnStudio"
+        private const val DISCOVERY_OWNER = "studio"
         const val EDITOR_ADAPTER_ID = "org.carryon.editor"
         private const val MAX_LOG_LINES = 80
     }

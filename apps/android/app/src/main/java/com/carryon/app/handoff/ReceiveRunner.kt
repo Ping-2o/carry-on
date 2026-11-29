@@ -25,8 +25,11 @@
 package com.carryon.app.handoff
 
 import android.content.Context
+import com.carryon.app.ui.SessionRow
 import com.carryon.app.ui.TopologyStore
+import dev.carryon.kit.Trust
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
@@ -88,10 +92,20 @@ class ReceiveRunner(
 
     private var armed: HandoffFlow.Armed? = null
     private val runGeneration = AtomicLong(0)
+    private val workSeq = AtomicLong(0)
 
     /** Stage-6 receive knobs (set by the screen before accepting). */
     @Volatile var suspendDrill: Boolean = false
     @Volatile var tinyBudget: Boolean = false
+
+    init {
+        scope.launch {
+            topology.trust.collect { records ->
+                val activeCount = records.count { !it.revoked }
+                _state.update { it.copy(pairedRecords = activeCount) }
+            }
+        }
+    }
 
     /** Arm: open the core, borrow the DURABLE identity, bind the listener. */
     fun arm() {
@@ -101,15 +115,16 @@ class ReceiveRunner(
                 // A fresh arm per handoff: close the previous arm's handles if
                 // it is not wedged (a wedged arm's handles leak by the rules).
                 armed?.let { prev -> runCatching { prev.close() } }
-                val gen = runGeneration.incrementAndGet()
+                runGeneration.incrementAndGet()
                 try {
-                    val workDir = File(baseDir, "handoff/${stamp()}")
+                    val workDir = File(baseDir, "handoff/${stamp()}-${workSeq.incrementAndGet()}")
                     // The durable identity: its pin is stable across launches,
                     // so the stage-5 pairing actually matches this receiver.
+                    topology.ensureLoaded()
                     val identity = topology.durableIdentity()
                         ?: throw IllegalStateException("durable identity not loaded yet (Keystore)")
                     val a = HandoffFlow.arm(workDir, identity)
-                    val paired = topology.durableTrust()?.records()?.size ?: 0
+                    val paired = topology.trust.value.count { !it.revoked }
                     armed = a
                     _state.value = ReceiveState(
                         armed = true,
@@ -141,27 +156,43 @@ class ReceiveRunner(
             mutex.withLock {
                 val a = armed ?: return@withLock
                 if (_state.value.running) return@withLock
-                if (sourcePin == null && (_state.value.pairedRecords) == 0) {
+                topology.ensureLoaded()
+                val activePaired = topology.trust.value.count { !it.revoked }
+                if (sourcePin == null && activePaired == 0) {
                     _state.update {
-                        it.copy(error = "no paired peers — pair first (the Pairing tab, stage 5) or type the source pin (manual fallback)")
+                        it.copy(
+                            pairedRecords = 0,
+                            error = "no paired peers — pair first (Devices -> Pair) or type the source pin (manual fallback)",
+                        )
                     }
                     return@withLock
                 }
                 val started = System.nanoTime()
                 val gen = runGeneration.incrementAndGet()
                 _state.update {
-                    it.copy(running = true, error = null, lastResult = null,
-                            legsUsed = 0, bytesBeforeFirstAction = 0,
-                            ladder = mapOf(HandoffLadderStep.L0_CARRY to HandoffOutcome.RUNNING),
-                            sessionState = "Preparing",
-                            console = it.console + "accept:  waiting for the source (${if (sourcePin == null) "PAIRED trust, no typing" else "manual pin"})…")
+                    it.copy(
+                        pairedRecords = activePaired,
+                        running = true,
+                        error = null,
+                        lastResult = null,
+                        legsUsed = 0,
+                        bytesBeforeFirstAction = 0,
+                        ladder = mapOf(HandoffLadderStep.L0_CARRY to HandoffOutcome.RUNNING),
+                        sessionState = "Preparing",
+                        console = it.console + "accept:  waiting for the source (${if (sourcePin == null) "PAIRED trust, no typing" else "manual pin"})…",
+                    )
                 }
-                val workDir = File(baseDir, "handoff/${stamp()}").apply { mkdirs() }
+                val workDir = File(baseDir, "handoff/${stamp()}-${workSeq.incrementAndGet()}").apply { mkdirs() }
                 val pipeline = launch {
+                    var snapshotTrust: Trust? = null
                     try {
+                        if (sourcePin == null) {
+                            val json = topology.trustJsonSnapshot()
+                            snapshotTrust = withContext(Dispatchers.IO) { Trust.fromJson(json) }
+                        }
                         val result = HandoffFlow.receive(
                             armed = a, sourcePin = sourcePin,
-                            durableTrust = topology.durableTrust(),
+                            durableTrust = snapshotTrust,
                             chunkSize = chunkSize, workDir = workDir,
                             suspendDrill = suspendDrill, tinyBudget = tinyBudget,
                             launcher = { bytes, fileName, mime ->
@@ -169,6 +200,18 @@ class ReceiveRunner(
                                 uri.toString() to L0L1Launcher.launch(context, uri, mime)
                             },
                             emitter = { event -> apply(gen, event) },
+                        )
+                        val stateStr = if (result.ok) "ActionReady" else "Inconclusive"
+                        topology.recordSession(
+                            SessionRow(
+                                sessionId = result.mirrorSession,
+                                title = result.descriptor.fileName,
+                                state = stateStr,
+                                authorityEpoch = null,
+                                mayMutate = null,
+                                cutNumber = result.mirrorCut,
+                                role = "received file",
+                            ),
                         )
                         if (gen == runGeneration.get()) {
                             _state.update {
@@ -178,7 +221,7 @@ class ReceiveRunner(
                                     // §16.2 honesty: verify ok → ActionReady; a
                                     // bundle that does not verify is Inconclusive,
                                     // never a bare success.
-                                    sessionState = if (result.ok) "ActionReady" else "Inconclusive",
+                                    sessionState = stateStr,
                                     runElapsedMs = (System.nanoTime() - started) / 1_000_000,
                                 )
                             }
@@ -189,6 +232,8 @@ class ReceiveRunner(
                         fail(gen, "engine error ${dev.carryon.kit.Err.name(e.code)}: ${e.message}")
                     } catch (e: Exception) {
                         fail(gen, "receive failed: ${e.message}")
+                    } finally {
+                        runCatching { snapshotTrust?.close() }
                     }
                 }
                 // Watchdog (DemoRunner rule): bound the UI state machine, not

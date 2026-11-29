@@ -92,6 +92,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -126,6 +127,7 @@ import com.carryon.app.studio.StudioToolKind
 import com.carryon.app.studio.StudioTransferPhase
 import com.carryon.app.studio.StudioTransferReceipt
 import com.carryon.app.studio.StudioUiState
+import com.carryon.app.studio.StudioValidation
 import com.carryon.app.ui.AppGraph
 import com.carryon.app.ui.design.KeyValueRow
 import com.carryon.app.ui.design.RelayHairlineDivider
@@ -610,7 +612,8 @@ private fun StudioTopBar(
             val activePeer = state.selectedPeer
             val hasTarget = state.effectiveTargetAddr != null
             val peerLabel = when {
-                state.manualAddr.isNotBlank() -> state.manualAddr.substringBefore(':')
+                state.manualAddr.isNotBlank() ->
+                    StudioValidation.extractHostLabel(state.manualAddr).ifEmpty { state.manualAddr.trim() }
                 activePeer != null -> activePeer.name
                 else -> "Choose Mac"
             }
@@ -716,7 +719,7 @@ private fun StudioErrorBanner(
                 text = message,
                 style = MaterialTheme.typography.labelMedium,
                 color = relay.crimson,
-                maxLines = 2,
+                maxLines = 4,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
@@ -758,6 +761,8 @@ private fun StudioArtboard(
         }
     }
     val activePoints = remember { mutableStateListOf<CanvasPoint>() }
+    val latestOnStrokeCommitted by rememberUpdatedState(onStrokeCommitted)
+    val latestOnReadOnlyTouch by rememberUpdatedState(onReadOnlyTouch)
     LaunchedEffect(isReadOnly) {
         if (isReadOnly) activePoints.clear()
     }
@@ -776,17 +781,18 @@ private fun StudioArtboard(
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(isReadOnly, tool) {
+                    .pointerInput(isReadOnly) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (isReadOnly) {
-                                onReadOnlyTouch()
+                                latestOnReadOnlyTouch()
                                 do {
                                     val ev = awaitPointerEvent()
                                 } while (ev.changes.any { it.pressed })
                                 return@awaitEachGesture
                             }
 
+                            val pointerId = down.id
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
                             activePoints.clear()
@@ -800,7 +806,7 @@ private fun StudioArtboard(
 
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull() ?: break
+                                val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                 if (!change.pressed) {
                                     change.consume()
                                     break
@@ -817,7 +823,7 @@ private fun StudioArtboard(
                             if (activePoints.isNotEmpty()) {
                                 val committed = activePoints.toList()
                                 activePoints.clear()
-                                onStrokeCommitted(committed)
+                                latestOnStrokeCommitted(committed)
                             }
                         }
                     },
@@ -1117,27 +1123,28 @@ private fun StudioBottomDock(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val canUndoOrClear = state.document.strokes.isNotEmpty() && !state.isReadOnly
                     IconButton(
                         onClick = onUndo,
-                        enabled = state.document.strokes.isNotEmpty() && !state.isReadOnly,
+                        enabled = canUndoOrClear,
                         modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Undo,
                             contentDescription = "Undo stroke",
-                            tint = relay.inkPrimary,
+                            tint = relay.inkPrimary.copy(alpha = if (canUndoOrClear) 1f else 0.32f),
                             modifier = Modifier.size(19.dp),
                         )
                     }
                     IconButton(
                         onClick = onClear,
-                        enabled = state.document.strokes.isNotEmpty() && !state.isReadOnly,
+                        enabled = canUndoOrClear,
                         modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.DeleteOutline,
                             contentDescription = "Clear canvas",
-                            tint = relay.crimson,
+                            tint = relay.crimson.copy(alpha = if (canUndoOrClear) 1f else 0.32f),
                             modifier = Modifier.size(19.dp),
                         )
                     }
@@ -1222,7 +1229,7 @@ private fun StudioBottomDock(
                             }
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(28.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) relay.elevatedSheet else Color.Transparent)
                                     .clickable(role = Role.RadioButton) { onSelectWidth(preset.width) },

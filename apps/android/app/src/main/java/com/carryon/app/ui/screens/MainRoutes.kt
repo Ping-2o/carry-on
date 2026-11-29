@@ -27,6 +27,7 @@ import com.carryon.app.ui.model.DevicesUiState
 import com.carryon.app.ui.model.ReceivePhase
 import com.carryon.app.ui.model.ReceiveUiState
 import dev.carryon.kit.TrustRecord
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 fun DiscoveredPeer.toUi(): DeviceUi = DeviceUi(
@@ -35,7 +36,7 @@ fun DiscoveredPeer.toUi(): DeviceUi = DeviceUi(
     kind = DeviceKind.fromDeviceClass(deviceClass),
     detail = if (pairingRequired) "On your Wi-Fi · Pair to connect" else "On your Wi-Fi · Ready",
     status = DeviceStatus.Nearby,
-    address = "$host:$port",
+    address = dialAddress,
 )
 
 fun TrustRecord.toUi(): DeviceUi = DeviceUi(
@@ -50,7 +51,7 @@ fun SessionRow.toUi(): ActivityUi {
     val r = role.lowercase()
     val activityRole = when {
         "demo" in r -> ActivityRole.Demo
-        "target" in r || "receiv" in r || "mirror" in r -> ActivityRole.Received
+        "target" in r || "receiv" in r || "mirror" in r || "dest" in r -> ActivityRole.Received
         "source" in r || "send" in r -> ActivityRole.Sent
         else -> ActivityRole.Prepared
     }
@@ -106,19 +107,22 @@ fun ReceiveRoute(onPair: () -> Unit) {
     val identity by AppGraph.topology.identity.collectAsState()
     val clipboard = LocalClipboardManager.current
 
-    // Arm once, advertise the armed port over NSD, stop advertising when leaving (battery).
+    // Arm once, advertise the armed port over NSD (owner-scoped so leaving
+    // Receive never tears down Studio's discovery).
     LaunchedEffect(Unit) { runner.arm() }
     LaunchedEffect(state.displayAddr) {
         val port = state.displayAddr.substringAfterLast(':').toIntOrNull()
-        if (state.armed && port != null && port > 0) AppGraph.discovery.advertise(port = port)
+        if (state.armed && port != null && port > 0) {
+            AppGraph.discovery.advertise(port = port, owner = "receive")
+        }
     }
-    DisposableEffect(Unit) { onDispose { AppGraph.discovery.stop() } }
+    DisposableEffect(Unit) { onDispose { AppGraph.discovery.stopAdvertise(owner = "receive") } }
 
     ReceiveContent(
         state = state.toUi(
             deviceName = identity?.deviceName ?: Build.MODEL,
             advertising = discovery.advertising,
-            advertisedName = discovery.advertisedName ?: "",
+            advertisedName = discovery.advertisedName,
         ),
         onAccept = { runner.accept(null, 0L) },
         onRearm = { runner.arm() },
@@ -136,10 +140,11 @@ fun DevicesRoute(onPair: () -> Unit) {
     val trust by topology.trust.collectAsState()
     val discovery by AppGraph.discovery.state.collectAsState()
     DisposableEffect(Unit) {
-        AppGraph.discovery.startBrowse()
-        onDispose { AppGraph.discovery.stop() }
+        AppGraph.discovery.startBrowse(owner = "devices")
+        onDispose { AppGraph.discovery.stopBrowse(owner = "devices") }
     }
     val name = identity?.deviceName ?: Build.MODEL
+    val selfId = AppGraph.discovery.localInstanceId
     DevicesContent(
         state = DevicesUiState(
             thisDevice = DeviceUi(
@@ -151,12 +156,12 @@ fun DevicesRoute(onPair: () -> Unit) {
                 address = identity?.listenerAddr,
             ),
             browsing = discovery.browsing,
-            nearby = discovery.peers.map { it.toUi() },
+            nearby = discovery.peers.filter { it.instanceId != selfId }.map { it.toUi() },
             trusted = trust.map { it.toUi() },
             firstPeerLatencyMs = discovery.firstPeerLatencyMs,
         ),
         onPair = onPair,
-        onRevoke = { pin -> scope.launch { topology.revoke(pin) } },
+        onRevoke = { pin -> scope.launch(Dispatchers.IO) { topology.revoke(pin) } },
     )
 }
 
@@ -166,7 +171,7 @@ fun HistoryRoute(onOpenStudio: () -> Unit) {
     LaunchedEffect(Unit) { topology.ensureLoaded() }
     val sessions by topology.sessions.collectAsState()
     HistoryContent(
-        items = sessions.asReversed().map { it.toUi() },
+        items = sessions.map { it.toUi() },
         onOpenStudio = onOpenStudio,
     )
 }

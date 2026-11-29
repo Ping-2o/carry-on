@@ -50,7 +50,6 @@ struct SendView: View {
             actionBar(p)
         }
         .onAppear { if !UIFixtures.isActive { app.discovery.startBrowsing() } }
-        .onDisappear { if !UIFixtures.isActive { app.discovery.stopBrowsing() } }
     }
 
     // MARK: - File Card
@@ -354,7 +353,7 @@ struct SendView: View {
             }
             .padding(.horizontal, DS.Space.l)
             .padding(.vertical, DS.Space.m)
-            .liquidGlassPill()
+            .liquidGlassPill(interactive: true)
             .frame(maxWidth: DS.contentMaxWidth - DS.Space.xl * 2)
             .padding(.horizontal, DS.Space.xl)
             .padding(.bottom, DS.Space.l)

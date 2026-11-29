@@ -394,7 +394,7 @@ extension AppState {
             items.append(
                 RelayHistoryItem(
                     id: "studio-\(r.id.uuidString)",
-                    title: studio.document.title.isEmpty ? "Studio Canvas" : studio.document.title,
+                    title: r.documentTitle.isEmpty ? "Studio Canvas" : r.documentTitle,
                     subtitle: subtitle,
                     category: .studio,
                     outcome: outcome,
@@ -403,7 +403,9 @@ extension AppState {
             )
         }
 
+        var seenFileIDs = Set<UUID>()
         for s in carry.armedSessions {
+            seenFileIDs.insert(s.id)
             let outcome: RelayHistoryItem.Outcome
             let subtitle: String
             switch s.state {
@@ -426,6 +428,24 @@ extension AppState {
                     category: .file,
                     outcome: outcome,
                     when: s.preparedAt
+                )
+            )
+        }
+
+        for entry in carry.persistedFileHistory where !seenFileIDs.contains(entry.id) {
+            let size = CarryFormat.bytes(entry.fileSizeBytes)
+            let outcome: RelayHistoryItem.Outcome = entry.succeeded ? .sent : .failed
+            let subtitle: String = entry.succeeded
+                ? "To \(entry.destinationName) · \(size)\(entry.openedOnDevice ? " · Opened on device" : "")"
+                : "To \(entry.destinationName) · \(size) · Transfer did not finish"
+            items.append(
+                RelayHistoryItem(
+                    id: "file-\(entry.id.uuidString)",
+                    title: entry.fileName,
+                    subtitle: subtitle,
+                    category: .file,
+                    outcome: outcome,
+                    when: entry.timestamp
                 )
             )
         }

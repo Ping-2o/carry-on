@@ -46,6 +46,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -81,6 +82,7 @@ import com.carryon.app.ui.screens.PairingScreen
 import com.carryon.app.ui.screens.ReceiveRoute
 import com.carryon.app.ui.screens.StudioRoute
 import com.carryon.app.ui.theme.LocalRelayColors
+import kotlinx.coroutines.launch
 
 /** True when the OS animator duration scale is 0 (Reduce Motion equivalent). */
 fun isReducedMotion(context: Context): Boolean =
@@ -137,7 +139,15 @@ object AppGraph {
                 baseDir = appContext.cacheDir,
                 topology = topology,
                 discovery = discovery,
+                stateDir = appContext.filesDir,
             )
+            // Warm up durable Keystore identity + paired trust + Studio state on
+            // cold start so Studio (default tab) immediately sees paired Macs and
+            // the user's last canvas without having to visit Devices first.
+            kotlinx.coroutines.MainScope().launch {
+                runCatching { topology.ensureLoaded() }
+            }
+            studioRunner.restorePersistedState()
             inited = true
         }
     }
@@ -271,11 +281,15 @@ private fun CupertinoTabBar(
 @Composable
 fun CarryOnApp() {
     val context = LocalContext.current
-    remember { AppGraph.init(context); true }
+    val appContext = remember(context) { context.applicationContext ?: context }
+    remember { AppGraph.init(appContext); true }
+    LaunchedEffect(Unit) { runCatching { AppGraph.topology.ensureLoaded() } }
     val reducedMotion = isReducedMotion(context)
-    val onboardingDone = remember {
-        context.getSharedPreferences("carryon", Context.MODE_PRIVATE)
-            .getBoolean("onboarding.done", false)
+    val prefs = remember(appContext) {
+        appContext.getSharedPreferences("carryon", Context.MODE_PRIVATE)
+    }
+    val onboardingDone = remember(prefs) {
+        prefs.getBoolean("onboarding.done", false)
     }
     val navController = rememberNavController()
 
@@ -294,8 +308,7 @@ fun CarryOnApp() {
                 composable("onboarding") {
                     OnboardingScreen(
                         onDone = {
-                            context.getSharedPreferences("carryon", Context.MODE_PRIVATE)
-                                .edit().putBoolean("onboarding.done", true).apply()
+                            prefs.edit().putBoolean("onboarding.done", true).apply()
                             navController.navigate(TopDest.Studio.route) {
                                 popUpTo("onboarding") { inclusive = true }
                             }

@@ -17,6 +17,8 @@ package com.carryon.app.studio
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import kotlin.math.round
 
@@ -279,6 +281,18 @@ object StudioValidation {
         return if (rounded == 0.0) 0.0 else rounded
     }
 
+    /** Extract a clean host label from `host:port` or `[ipv6]:port`. */
+    fun extractHostLabel(addr: String): String {
+        val trimmed = addr.trim()
+        if (trimmed.isEmpty()) return ""
+        return if (trimmed.startsWith("[")) {
+            trimmed.substringAfter('[').substringBefore(']')
+        } else {
+            val lastColon = trimmed.lastIndexOf(':')
+            if (lastColon > 0) trimmed.substring(0, lastColon) else trimmed
+        }
+    }
+
     /** Validate `#RRGGBB` or `#AARRGGBB` hex colors. */
     fun isValidHexColor(s: String): Boolean {
         if (!s.startsWith("#")) return false
@@ -475,10 +489,99 @@ data class StudioUiState(
 
     val effectiveTargetName: String
         get() = when {
-            manualAddr.trim().isNotEmpty() -> manualAddr.trim().substringBefore(':')
+            manualAddr.trim().isNotEmpty() -> StudioValidation.extractHostLabel(manualAddr).ifEmpty { manualAddr.trim() }
             else -> selectedPeer?.name ?: "Mac"
         }
 
     val needsPairingPrompt: Boolean
         get() = trustedPeerCount == 0 && !StudioValidation.isValidSha256Hex(manualPin.trim().lowercase())
+}
+
+/**
+ * Durable on-disk snapshot of Studio continuity state (`filesDir/studio_state.json`).
+ * Pure Kotlin + `org.json` + `java.io.File` — zero JNI or Android deps.
+ * Never holds secrets (EVD-006): only canvas strokes/notes, non-secret authority
+ * indicator, and last peer display info.
+ */
+data class StudioPersistedState(
+    val document: CanvasDocument = CanvasDocument(),
+    val authority: StudioAuthority = StudioAuthority.ActiveWriter,
+    val lastPeerName: String = "",
+    val lastPeerAddr: String = "",
+    val manualAddr: String = "",
+    val manualPin: String = "",
+) {
+    fun toJson(): String = JSONObject().apply {
+        put("v", SCHEMA_VERSION)
+        put("document", JSONObject(document.toJson()))
+        when (authority) {
+            is StudioAuthority.ActiveWriter -> put("authority", "active_writer")
+            is StudioAuthority.ReadOnly -> {
+                put("authority", "read_only")
+                put("authority_held_by", authority.heldBy)
+                if (authority.epoch != null) put("authority_epoch", authority.epoch)
+            }
+        }
+        put("last_peer_name", lastPeerName)
+        put("last_peer_addr", lastPeerAddr)
+        put("manual_addr", manualAddr)
+        put("manual_pin", manualPin)
+    }.toString()
+
+    companion object {
+        const val SCHEMA_VERSION = 1
+        const val FILENAME = "studio_state.json"
+
+        fun fromJson(raw: String): StudioPersistedState? = runCatching {
+            val o = JSONObject(raw)
+            if (o.optInt("v", -1) != SCHEMA_VERSION) return null
+            val docObj = o.optJSONObject("document") ?: return null
+            val doc = CanvasDocument.fromJson(docObj.toString())
+            val auth = if (o.optString("authority", "active_writer") == "read_only") {
+                val heldBy = o.optString("authority_held_by", "Mac").ifBlank { "Mac" }
+                val epoch = if (o.has("authority_epoch")) o.optLong("authority_epoch") else null
+                StudioAuthority.ReadOnly(heldBy = heldBy, epoch = epoch)
+            } else {
+                StudioAuthority.ActiveWriter
+            }
+            StudioPersistedState(
+                document = doc,
+                authority = auth,
+                lastPeerName = o.optString("last_peer_name", ""),
+                lastPeerAddr = o.optString("last_peer_addr", ""),
+                manualAddr = o.optString("manual_addr", ""),
+                manualPin = o.optString("manual_pin", ""),
+            )
+        }.getOrNull()
+
+        /** Atomic temp-file + fsync + rename write to [file]. */
+        fun saveTo(file: File, state: StudioPersistedState) {
+            file.parentFile?.mkdirs()
+            val bytes = state.toJson().toByteArray(Charsets.UTF_8)
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            try {
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(bytes)
+                    fos.flush()
+                    fos.fd.sync()
+                }
+                if (!tmp.renameTo(file)) {
+                    FileOutputStream(file).use { fos ->
+                        fos.write(bytes)
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                    tmp.delete()
+                }
+            } catch (e: Exception) {
+                tmp.delete()
+                throw e
+            }
+        }
+
+        fun loadFrom(file: File): StudioPersistedState? {
+            if (!file.exists()) return null
+            return runCatching { fromJson(file.readText(Charsets.UTF_8)) }.getOrNull()
+        }
+    }
 }

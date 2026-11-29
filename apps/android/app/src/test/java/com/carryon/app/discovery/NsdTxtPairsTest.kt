@@ -11,8 +11,10 @@ package com.carryon.app.discovery
 
 import org.json.JSONArray
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.InetAddress
 
 class NsdTxtPairsTest {
 
@@ -58,5 +60,28 @@ class NsdTxtPairsTest {
         )
         assertEquals(6, pairs.size)
         assertTrue(pairs.contains("evil_key" to "never interpreted"))
+    }
+
+    @Test
+    fun `address picker prefers site-local IPv4 over IPv6 link-local and skips wildcard`() {
+        val linkLocalV6 = InetAddress.getByName("fe80::1234:5678:9abc:def0")
+        val wildcardV4 = InetAddress.getByName("0.0.0.0")
+        val lanV4 = InetAddress.getByName("192.168.1.24")
+
+        assertEquals(
+            "192.168.1.24",
+            NsdAddressPicker.pickBestHost(listOf(linkLocalV6, wildcardV4, lanV4)),
+        )
+        assertNull(NsdAddressPicker.pickBestHost(listOf(linkLocalV6, wildcardV4)))
+    }
+
+    @Test
+    fun `formatHostPort brackets IPv6 and strips scope suffix`() {
+        assertEquals("192.168.1.20:48961", NsdAddressPicker.formatHostPort("192.168.1.20", 48961))
+        assertEquals(
+            "[2001:db8::1]:48961",
+            NsdAddressPicker.formatHostPort("2001:db8::1%wlan0", 48961),
+        )
+        assertEquals("", NsdAddressPicker.formatHostPort("192.168.1.20", 0))
     }
 }
