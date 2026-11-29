@@ -6,18 +6,22 @@
  * it as a normal project dependency — the same AAR a third-party customer
  * would. The app owns no C ABI code anymore.
  *
- * Labels (spec §2): build-ready TARGET; demo OBSERVED (LOCAL); no signing
- * (PLAT-006). See README.md for the honest claim table.
+ * Labels (spec §2): build-ready TARGET; demo OBSERVED (LOCAL). Release signing
+ * is wired only for the release workflow (#21, docs/RELEASING.md); PLAT-006
+ * stays unproven until a signed build installs on a clean device. See
+ * README.md for the honest claim table.
  */
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
     namespace = "com.carryon.app"
-    compileSdk = 35
+    // compileSdk runs ahead of targetSdk: the 2026 AndroidX / Compose BOM AARs
+    // declare minCompileSdk 37 (checkDebugAarMetadata). Compiling against newer
+    // APIs does not opt the app in to new runtime behaviour — targetSdk does.
+    compileSdk = 37
 
     // The NDK the prebuilt engine was cross-compiled with (r27c; proven by
     // Scripts/fetch_engine_lib.sh). Kept so the engine ABI and the NDK the
@@ -27,7 +31,7 @@ android {
     defaultConfig {
         applicationId = "com.carryon.app"
         minSdk = 29          // spec §9: Android 10 floor for the frontier target
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
 
@@ -41,8 +45,26 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Release signing (#21, docs/RELEASING.md). Configured ONLY when the release
+    // workflow hands over a keystore through the environment; local and PR
+    // builds stay unsigned exactly as before. Secrets never live in the repo.
+    val releaseKeystore = System.getenv("CARRYON_KEYSTORE_FILE")
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("CARRYON_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("CARRYON_KEY_ALIAS")
+                keyPassword = System.getenv("CARRYON_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -59,9 +81,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+    // No kotlinOptions {}: AGP 9 built-in Kotlin derives jvmTarget from
+    // compileOptions.targetCompatibility (17).
 
     buildFeatures {
         compose = true
@@ -80,14 +101,14 @@ dependencies {
     // The Android SDK (stage 9): the same AAR a third-party consumer gets.
     implementation(project(":carryon-kit"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
 
-    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.navigation:navigation-compose:2.8.5")
+    implementation("androidx.navigation:navigation-compose:2.10.2")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -96,7 +117,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // Stage 5 (§18.4.1-2): QR rendering AND decoding (pure Java, no Play
     // services). Camera frames come from CameraX (#26); CAMERA is a runtime
