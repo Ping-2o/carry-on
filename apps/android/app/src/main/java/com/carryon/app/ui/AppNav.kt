@@ -11,10 +11,12 @@ package com.carryon.app.ui
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.Devices
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
@@ -43,6 +45,7 @@ import com.carryon.app.demo.DemoRunner
 import com.carryon.app.discovery.NsdDiscovery
 import com.carryon.app.handoff.ReceiveRunner
 import com.carryon.app.kiwix.KiwixRunner
+import com.carryon.app.studio.StudioRunner
 import com.carryon.app.ui.screens.ActivityRoute
 import com.carryon.app.ui.screens.DemoScreen
 import com.carryon.app.ui.screens.DetailScaffold
@@ -56,6 +59,7 @@ import com.carryon.app.ui.screens.PairingScreen
 import com.carryon.app.ui.screens.ReceiveRoute
 import com.carryon.app.ui.screens.ReceiveScreen
 import com.carryon.app.ui.screens.SessionsScreen
+import com.carryon.app.ui.screens.StudioRoute
 import com.carryon.app.ui.screens.TopologyScreen
 
 /** True when the OS animator duration scale is 0 (Reduce Motion equivalent). */
@@ -78,6 +82,8 @@ object AppGraph {
         private set
     lateinit var kiwixRunner: KiwixRunner
         private set
+    lateinit var studioRunner: StudioRunner
+        private set
     lateinit var discovery: NsdDiscovery
         private set
     lateinit var topology: TopologyStore
@@ -93,6 +99,7 @@ object AppGraph {
                 baseDir = appContext.cacheDir,
             )
             topology = TopologyStore(appContext)
+            discovery = NsdDiscovery(appContext)
             receiveRunner = ReceiveRunner(
                 scope = kotlinx.coroutines.MainScope(),
                 context = appContext,
@@ -105,15 +112,21 @@ object AppGraph {
                 baseDir = appContext.cacheDir,
                 topology = topology,
             )
-            discovery = NsdDiscovery(appContext)
+            studioRunner = StudioRunner(
+                scope = kotlinx.coroutines.MainScope(),
+                baseDir = appContext.cacheDir,
+                topology = topology,
+                discovery = discovery,
+            )
             inited = true
         }
     }
 }
 
-/** The four top-level destinations. */
+/** The five top-level destinations. */
 enum class TopDest(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
     Home("home", "Home", Icons.Outlined.Home, Icons.Filled.Home),
+    Studio("studio", "Studio", Icons.Outlined.Brush, Icons.Filled.Brush),
     Receive("receive", "Receive", Icons.Outlined.Download, Icons.Filled.Download),
     Devices("devices", "Devices", Icons.Outlined.Devices, Icons.Filled.Devices),
     More("more", "More", Icons.Outlined.MoreHoriz, Icons.Filled.MoreHoriz),
@@ -200,6 +213,7 @@ fun CarryOnApp() {
                     )
                 }
                 composable(TopDest.Home.route) { HomeRoute(onNavigate = open) }
+                composable(TopDest.Studio.route) { StudioRoute(onPair = { open("pairing") }) }
                 composable(TopDest.Receive.route) { ReceiveRoute(onNavigate = open) }
                 composable(TopDest.Devices.route) { DevicesRoute(onNavigate = open) }
                 composable(TopDest.More.route) { MoreContent(onOpen = open, versionName = BuildConfig.VERSION_NAME) }

@@ -17,6 +17,7 @@ struct HomeView: View {
 
         PageScroll {
             HeroCard(reduceMotion: reduceMotion,
+                     onStudio: { app.pane = .studio },
                      onSend: { app.pane = .send },
                      onPair: { app.pane = .pairing })
 
@@ -98,6 +99,7 @@ struct HomeView: View {
 
 private struct HeroCard: View {
     let reduceMotion: Bool
+    let onStudio: () -> Void
     let onSend: () -> Void
     let onPair: () -> Void
 
@@ -108,13 +110,13 @@ private struct HeroCard: View {
                     .font(.system(size: 30, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Start here, pick up there. Carry-On moves a file or a live session to a nearby device — verified end to end, over your own network.")
+                Text("Start here, pick up there. Carry-On moves a live Studio canvas or a file to a nearby device — verified end to end, over your own network.")
                     .font(.title3)
                     .foregroundStyle(.white.opacity(0.88))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: DS.Space.s) {
-                    Button(action: onSend) {
-                        Label("Send a File…", systemImage: "paperplane.fill")
+                    Button(action: onStudio) {
+                        Label("Open Studio", systemImage: "paintbrush.pointed.fill")
                             .padding(.horizontal, DS.Space.xs)
                     }
                     .controlSize(.large)
@@ -122,6 +124,13 @@ private struct HeroCard: View {
                     .tint(.white)
                     .foregroundStyle(DS.brandDeep)
                     .keyboardShortcut(.defaultAction)
+
+                    Button(action: onSend) {
+                        Label("Send a File…", systemImage: "paperplane.fill")
+                    }
+                    .controlSize(.large)
+                    .buttonStyle(.bordered)
+                    .tint(.white)
 
                     Button(action: onPair) {
                         Label("Pair a Device", systemImage: "qrcode")

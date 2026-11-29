@@ -24,7 +24,7 @@ enum SnapshotRenderer {
 
     static var isActive: Bool { outputDir != nil }
 
-    static let panes: [AppState.Pane] = [.home, .send, .devices, .activity, .demo, .evidence]
+    static let panes: [AppState.Pane] = [.home, .studio, .send, .devices, .activity, .demo, .evidence]
     static let size = NSSize(width: 1280, height: 820)
 
     private static var started = false
@@ -72,6 +72,7 @@ enum SnapshotRenderer {
     private static func slug(_ pane: AppState.Pane) -> String {
         switch pane {
         case .home: return "home"
+        case .studio: return "studio"
         case .send: return "send"
         case .devices: return "devices"
         case .activity: return "activity"

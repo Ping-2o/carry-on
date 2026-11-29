@@ -118,6 +118,7 @@ fun HomeRoute(onNavigate: (String) -> Unit) {
         onDevices = { onNavigate("devices") },
         onActivity = { onNavigate("activity") },
         onDemo = { onNavigate("demo") },
+        onStudio = { onNavigate("studio") },
     )
 }
 

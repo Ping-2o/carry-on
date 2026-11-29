@@ -43,8 +43,9 @@ env:
 jobs:
   # Path gating. All four heavy jobs build the Rust engine, so every one of
   # them depends on the shared `engine` paths; each also adds its own tree.
-  # sdk-swift additionally watches apps/macos (its source-sync drift check
-  # mirrors the app package).
+  # sdk-swift additionally watches apps/macos/Sources/{CarryOnKit,CCarryon}
+  # (its source-sync drift check mirrors only those binding directories, not
+  # the SwiftUI app shell).
   changes:
     name: Detect changed areas
     runs-on: ubuntu-latest
@@ -85,7 +86,8 @@ jobs:
             swift:
               - *engine
               - 'sdk/swift/**'
-              - 'apps/macos/**'
+              - 'apps/macos/Sources/CarryOnKit/**'
+              - 'apps/macos/Sources/CCarryon/**'
 
   rust:
     name: Rust green gate (fmt + clippy + tests)
@@ -108,13 +110,13 @@ jobs:
         # `carryon-core/blocksum-checkpoint` is the RESEARCH (stage 11) checkpoint
         # index. It is off the production path (carryon-ffi never enables it) but
         # compiled + tested here so its tests cannot rot.
-        run: cargo clippy --workspace --all-targets --features carryon-ffi/test-panic,carryon-core/blocksum-checkpoint --exclude carryon-adapter-kiwix -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --features carryon-ffi/test-panic,carryon-core/blocksum-checkpoint --exclude carryon-adapter-kiwix -- -D warnings
       - name: tests (workspace, kiwix excluded)
-        run: cargo test --workspace --features carryon-ffi/test-panic,carryon-core/blocksum-checkpoint --exclude carryon-adapter-kiwix
+        run: cargo test --locked --workspace --features carryon-ffi/test-panic,carryon-core/blocksum-checkpoint --exclude carryon-adapter-kiwix
       - name: kiwix adapter — pure-Rust lib (no-default-features)
         run: |
-          cargo clippy -p carryon-adapter-kiwix --no-default-features --lib -- -D warnings
-          cargo test -p carryon-adapter-kiwix --no-default-features --lib
+          cargo clippy --locked -p carryon-adapter-kiwix --no-default-features --lib -- -D warnings
+          cargo test --locked -p carryon-adapter-kiwix --no-default-features --lib
 
   macos-app:
     name: macOS app build + demo smoke (loopback)
@@ -123,11 +125,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      # CI storage, NOT the authoring machine's external-volume default in
-      # Scripts/build_engine.sh (overridable by design). Job-level env cannot
-      # use the `runner` context (it exists only inside steps), so this is the
-      # workspace path, not $RUNNER_TEMP.
-      CARGO_TARGET_DIR: ${{ github.workspace }}/carryon-target
+      # Default target dir so build_engine.sh lands artifacts where
+      # Swatinem/rust-cache@v2 caches them (overrides the external-volume
+      # default in Scripts/build_engine.sh).
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -135,6 +136,13 @@ jobs:
       # registry + the photocraft git db (~/.cargo/git/db), keyed on
       # Cargo.lock — cold runs clone it once, warm runs skip the network.
       - uses: Swatinem/rust-cache@v2
+      - name: Cache SwiftPM build (apps/macos)
+        uses: actions/cache@v6
+        with:
+          path: apps/macos/.build
+          key: swift-macos-${{ runner.os }}-${{ hashFiles('apps/macos/Package.swift', 'apps/macos/Sources/**') }}
+          restore-keys: |
+            swift-macos-${{ runner.os }}-
       - name: Build + vendor the engine dylib (ad-hoc signed, LOCAL-ONLY)
         run: apps/macos/Scripts/build_engine.sh
       - name: swift build
@@ -145,16 +153,27 @@ jobs:
         run: swift test
       - name: Demo smoke — L3 editor scenario
         working-directory: apps/macos
-        run: swift run -q carryon-demo-smoke editor
+        run: swift run -q --skip-build carryon-demo-smoke editor
       - name: Demo smoke — graph scenario
         working-directory: apps/macos
-        run: swift run -q carryon-demo-smoke graph
+        run: swift run -q --skip-build carryon-demo-smoke graph
       - name: Demo smoke — toggles (chunk / tiny budget / suspend-resume)
         working-directory: apps/macos
         run: |
-          swift run -q carryon-demo-smoke editor --chunk 4096
-          swift run -q carryon-demo-smoke editor --budget
-          swift run -q carryon-demo-smoke editor --suspend
+          swift run -q --skip-build carryon-demo-smoke editor --chunk 4096
+          swift run -q --skip-build carryon-demo-smoke editor --budget
+          swift run -q --skip-build carryon-demo-smoke editor --suspend
+      - name: Assemble CarryOn.app bundle (ad-hoc signed, LOCAL-ONLY)
+        run: |
+          apps/macos/Scripts/make_app.sh
+          ditto -c -k --sequesterRsrc --keepParent apps/macos/dist/CarryOn.app "$RUNNER_TEMP/CarryOn-macos.zip"
+      - name: Upload CarryOn.app (macOS, ad-hoc signed)
+        uses: actions/upload-artifact@v7
+        with:
+          name: CarryOn-macos
+          path: ${{ runner.temp }}/CarryOn-macos.zip
+          retention-days: 14
+          compression-level: 0
 
   android-app:
     name: Android app build (assembleDebug)
@@ -192,47 +211,68 @@ jobs:
       # `env` context only sees workflow-declared vars, not image-provisioned
       # ones). $ANDROID_HOME still works inside step shells.
       #
-      # The NDK is cached as a single TARBALL, not the raw installed dir:
-      # restoring the 2 GB tree in place failed with "/usr/bin/tar ... exit
+      # The NDK is cached as an uncompressed TAR archive, not the raw installed
+      # dir: restoring the 2 GB tree in place failed with "/usr/bin/tar ... exit
       # code 2" (actions/cache#1420-style extraction quirks over a live SDK
-      # path). We control both ends of the tar pipeline instead.
+      # path). Leaving it uncompressed avoids slow single-threaded gzip since
+      # actions/cache already compresses with fast zstd transparently.
       - name: NDK cache (r27c is ~2 GB installed; keyed by version)
         uses: actions/cache@v6
         with:
-          path: ~/ndk-cache.tgz
-          key: android-ndk-${{ env.NDK_VERSION }}
-      - name: Install NDK + SDK components (tarball from cache, else sdkmanager)
+          path: ~/ndk-cache.tar
+          key: android-ndk-${{ env.NDK_VERSION }}-v2-tar
+      - name: Install NDK + SDK components (tar from cache, else sdkmanager)
         run: |
           set -e
           echo "ANDROID_HOME=$ANDROID_HOME"
           # ubuntu runner images do not put cmdline-tools on PATH (and may
-          # not ship them) — resolve the binary, install it if missing.
+          # not ship them) — resolve the binary lazily only if sdkmanager runs.
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKM" ]; then
-            echo "cmdline-tools missing — installing"
-            cd "$RUNNER_TEMP"
-            curl -sS -o cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
-            unzip -q cmdtools.zip -d cmdtools-tmp
-            mkdir -p "$ANDROID_HOME/cmdline-tools"
-            mv cmdtools-tmp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
-            cd "$GITHUB_WORKSPACE"
-          fi
-          if [ -f "$HOME/ndk-cache.tgz" ]; then
-            echo "NDK restored from cache tarball"
-            mkdir -p "$ANDROID_HOME/ndk"
-            tar -xzf "$HOME/ndk-cache.tgz" -C "$ANDROID_HOME/ndk"
-          elif [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+          ensure_sdkm() {
+            if [ ! -x "$SDKM" ]; then
+              echo "cmdline-tools missing — installing"
+              (
+                cd "$RUNNER_TEMP"
+                curl -sS -o cmdtools.zip https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+                unzip -q cmdtools.zip -d cmdtools-tmp
+                mkdir -p "$ANDROID_HOME/cmdline-tools"
+                mv cmdtools-tmp/cmdline-tools "$ANDROID_HOME/cmdline-tools/latest"
+              )
+            fi
+          }
+          if [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
             echo "NDK already present on the image"
-            tar -czf "$HOME/ndk-cache.tgz" -C "$ANDROID_HOME/ndk" "$NDK_VERSION"
+            if [ ! -f "$HOME/ndk-cache.tar" ]; then
+              tar -cf "$HOME/ndk-cache.tar" -C "$ANDROID_HOME/ndk" "$NDK_VERSION"
+            fi
+          elif [ -f "$HOME/ndk-cache.tar" ]; then
+            echo "NDK restored from cache tar"
+            mkdir -p "$ANDROID_HOME/ndk"
+            tar -xf "$HOME/ndk-cache.tar" -C "$ANDROID_HOME/ndk"
           else
+            ensure_sdkm
             yes | "$SDKM" --install "ndk;$NDK_VERSION" > /dev/null
-            tar -czf "$HOME/ndk-cache.tgz" -C "$ANDROID_HOME/ndk" "$NDK_VERSION"
+            tar -cf "$HOME/ndk-cache.tar" -C "$ANDROID_HOME/ndk" "$NDK_VERSION"
           fi
           # AGP needs these; licenses are pre-accepted on the runner image.
-          yes | "$SDKM" --install "platforms;android-36" "build-tools;36.0.0" "cmake;3.22.1" > /dev/null
+          # Skip sdkmanager for packages already present on disk.
+          MISSING_PKGS=()
+          [ -d "$ANDROID_HOME/platforms/android-36" ] || MISSING_PKGS+=("platforms;android-36")
+          [ -d "$ANDROID_HOME/build-tools/36.0.0" ]   || MISSING_PKGS+=("build-tools;36.0.0")
+          [ -d "$ANDROID_HOME/cmake/3.22.1" ]         || MISSING_PKGS+=("cmake;3.22.1")
+          if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+            ensure_sdkm
+            echo "Installing missing SDK packages: ${MISSING_PKGS[*]}"
+            yes | "$SDKM" --install "${MISSING_PKGS[@]}" > /dev/null
+          else
+            echo "Required SDK packages already present"
+          fi
           # :app compiles against API 37 (AndroidX minCompileSdk); AGP can also
           # fetch it on demand, so a missing package here is not fatal.
-          yes | "$SDKM" --install "platforms;android-37" > /dev/null || echo "platforms;android-37 not installed up front"
+          if [ ! -d "$ANDROID_HOME/platforms/android-37" ]; then
+            ensure_sdkm
+            yes | "$SDKM" --install "platforms;android-37" > /dev/null || echo "platforms;android-37 not installed up front"
+          fi
       - name: Cross-compile + fetch the engine .so (NDK r27c, arm64-v8a)
         shell: bash -o pipefail {0}
         run: apps/android/Scripts/fetch_engine_lib.sh 2>&1 | tee -a "$RUNNER_TEMP/android.log"
@@ -248,10 +288,8 @@ jobs:
           # shim built from the same carryon_jni.c the AAR ships.
           LOG="$RUNNER_TEMP/android.log"
           Scripts/build_desktop_shim.sh 2>&1 | tee -a "$LOG"
-          ./gradlew :carryon-kit:testDebugUnitTest \
-              -PcarryonDesktopLibDir=$PWD/carryon-kit/build/desktop-lib --no-daemon --stacktrace 2>&1 | tee -a "$LOG"
-          ./gradlew :carryon-kit:assembleRelease --no-daemon --stacktrace 2>&1 | tee -a "$LOG"
-          ./gradlew :app:testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee -a "$LOG"
+          ./gradlew :carryon-kit:testDebugUnitTest :carryon-kit:assembleRelease :app:testDebugUnitTest :app:assembleDebug \
+              -PcarryonDesktopLibDir="$PWD/carryon-kit/build/desktop-lib" --stacktrace 2>&1 | tee -a "$LOG"
         env:
           # build_desktop_shim.sh compiles the HOST engine cdylib too.
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
@@ -266,7 +304,7 @@ jobs:
         with:
           name: carryon-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
-          retention-days: 7
+          retention-days: 14
       - name: Post the failure log to the PR
         if: failure() && github.event_name == 'pull_request'
         env:
@@ -290,11 +328,20 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 45
     env:
-      CARGO_TARGET_DIR: ${{ github.workspace }}/carryon-target
+      # Default target dir so build_engine_static.sh lands artifacts where
+      # Swatinem/rust-cache@v2 caches them.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Cache SwiftPM build (sdk/swift)
+        uses: actions/cache@v6
+        with:
+          path: sdk/swift/.build
+          key: swift-sdk-${{ runner.os }}-${{ hashFiles('sdk/swift/Package.swift', 'sdk/swift/Sources/**') }}
+          restore-keys: |
+            swift-sdk-${{ runner.os }}-
       - name: Build + vendor the static engine archive (fetched, never committed)
         run: sdk/swift/Scripts/build_engine_static.sh
       - name: Source-sync drift check (binding mirrors the app package)
@@ -307,5 +354,5 @@ jobs:
       - name: Examples (carry-a-file + demo, in-process loopback)
         working-directory: sdk/swift
         run: |
-          swift run -q CarryFileExample
-          swift run -q DemoExample editor
+          swift run -q --skip-build CarryFileExample
+          swift run -q --skip-build DemoExample editor

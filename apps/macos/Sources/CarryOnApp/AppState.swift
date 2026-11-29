@@ -657,6 +657,8 @@ final class AppState {
     var pairing = PairingModel()
     /// Stage-10 desktop flagship: the live PhotoCraft session pane.
     var photocraft = PhotoCraftModel()
+    /// Carry-On Studio (Live Canvas): real L3/L4 continuation over org.carryon.editor.
+    var studio = StudioModel()
     /// Engine-side discovery (stage 4): one shared advertiser/browser — the
     /// engine owns the §18.3 TXT contract; screens drive it foreground-first.
     let discovery = EngineDiscovery()
@@ -667,6 +669,11 @@ final class AppState {
         // Stage-6 wiring: the transfer model rides on the durable identity
         // (Keychain, stage 5) the topology model owns. One direction only.
         carry.appTopology = topology
+        studio.topology = topology
+        studio.discovery = discovery
+        studio.onEvidence = { [weak self] json in
+            self?.evidenceJSON = json
+        }
     }
 
 
@@ -696,6 +703,7 @@ final class AppState {
     enum Pane: String, CaseIterable, Identifiable, Hashable {
         // Carry — the everyday flow.
         case home = "Home"
+        case studio = "Studio"
         case send = "Send"
         case devices = "Devices"
         case activity = "Activity"
@@ -719,7 +727,7 @@ final class AppState {
 
         var group: Group {
             switch self {
-            case .home, .send, .devices, .activity: return .carry
+            case .home, .studio, .send, .devices, .activity: return .carry
             case .photocraft: return .apps
             case .demo, .carry, .pairing, .topology, .sessions, .evidence: return .developer
             }
@@ -734,6 +742,7 @@ final class AppState {
         var symbol: String {
             switch self {
             case .home: return "house"
+            case .studio: return "paintbrush.pointed"
             case .send: return "paperplane"
             case .devices: return "laptopcomputer.and.iphone"
             case .activity: return "clock.arrow.circlepath"

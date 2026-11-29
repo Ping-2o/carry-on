@@ -72,18 +72,19 @@ struct CarryOnApp: App {
             }
             CommandMenu("Go") {
                 Button("Home") { app.pane = .home }.keyboardShortcut("1", modifiers: .command)
-                Button("Send") { app.pane = .send }.keyboardShortcut("2", modifiers: .command)
-                Button("Devices") { app.pane = .devices }.keyboardShortcut("3", modifiers: .command)
-                Button("Activity") { app.pane = .activity }.keyboardShortcut("4", modifiers: .command)
+                Button("Studio") { app.pane = .studio }.keyboardShortcut("2", modifiers: .command)
+                Button("Send") { app.pane = .send }.keyboardShortcut("3", modifiers: .command)
+                Button("Devices") { app.pane = .devices }.keyboardShortcut("4", modifiers: .command)
+                Button("Activity") { app.pane = .activity }.keyboardShortcut("5", modifiers: .command)
                 Divider()
-                Button("PhotoCraft") { app.pane = .photocraft }.keyboardShortcut("5", modifiers: .command)
+                Button("PhotoCraft") { app.pane = .photocraft }.keyboardShortcut("6", modifiers: .command)
                 Divider()
-                Button("Engine Demo") { app.pane = .demo }.keyboardShortcut("6", modifiers: .command)
+                Button("Engine Demo") { app.pane = .demo }.keyboardShortcut("7", modifiers: .command)
                 Button("Transfer Console") { app.pane = .carry }
                 Button("Pairing") { app.pane = .pairing }
                 Button("Topology") { app.pane = .topology }
                 Button("Lifecycle") { app.pane = .sessions }
-                Button("Evidence") { app.pane = .evidence }.keyboardShortcut("7", modifiers: .command)
+                Button("Evidence") { app.pane = .evidence }.keyboardShortcut("8", modifiers: .command)
             }
         }
     }

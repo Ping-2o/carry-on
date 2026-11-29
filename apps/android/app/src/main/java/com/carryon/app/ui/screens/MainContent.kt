@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoStories
+import androidx.compose.material.icons.outlined.Brush
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Devices
@@ -180,6 +181,7 @@ fun HomeContent(
     onDevices: () -> Unit,
     onActivity: () -> Unit,
     onDemo: () -> Unit,
+    onStudio: () -> Unit = {},
 ) {
     TopLevelScaffold(title = "Carry-On") {
         item(key = "hero") {
@@ -208,8 +210,13 @@ fun HomeContent(
                         Spacer(Modifier.width(Space.s))
                         Text(if (state.receiving) "Open Receive" else "Start receiving")
                     }
-                    FilledTonalButton(onClick = onDemo) { Text("Try the demo") }
+                    FilledTonalButton(onClick = onStudio) {
+                        Icon(Icons.Outlined.Brush, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(Space.s))
+                        Text("Open Studio")
+                    }
                 }
+                TextButton(onClick = onDemo) { Text("Try the demo") }
             }
         }
         item(key = "metrics") {

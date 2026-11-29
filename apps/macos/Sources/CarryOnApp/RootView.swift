@@ -39,6 +39,7 @@ private struct DetailView: View {
     var body: some View {
         switch pane {
         case .home: HomeView()
+        case .studio: StudioView()
         case .send: SendView()
         case .devices: DevicesView()
         case .activity: ActivityView()

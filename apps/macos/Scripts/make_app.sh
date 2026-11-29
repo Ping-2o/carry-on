@@ -19,8 +19,8 @@ cd "$app_dir"
 bundle="dist/CarryOn.app"
 bin=".build/release/CarryOnApp"
 
-echo "make_app: swift build -c release"
-swift build -c release
+echo "make_app: swift build -c release --product CarryOnApp"
+swift build -c release --product CarryOnApp
 
 if [ ! -f "$bin" ]; then
     echo "error: release binary not found at $bin" >&2
