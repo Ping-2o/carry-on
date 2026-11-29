@@ -81,7 +81,7 @@ dependencies {
     // The Android SDK (stage 9): the same AAR a third-party consumer gets.
     implementation(project(":carryon-kit"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.19.1")
