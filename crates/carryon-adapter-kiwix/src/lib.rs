@@ -623,7 +623,9 @@ impl KiwixAdapter {
     /// error, never a fabricated body. Callers re-check `sha256`.
     pub fn asset_output(&self, path: &str) -> Result<serde_json::Value, AdapterError> {
         if !asset_path_ok(path) {
-            return Err(AdapterError::Incompatible("reader.asset: invalid path".into()));
+            return Err(AdapterError::Incompatible(
+                "reader.asset: invalid path".into(),
+            ));
         }
         #[cfg(feature = "zim-backend")]
         if let Some(src) = &self.zim_source {
