@@ -114,7 +114,7 @@ dependencies {
     // The Android SDK (stage 9): the same AAR a third-party consumer gets.
     implementation(project(":carryon-kit"))
 
-    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
     implementation(composeBom)
 
     implementation("androidx.core:core-ktx:1.19.1")
@@ -141,7 +141,7 @@ dependencies {
     // services). Camera frames come from CameraX (#26); CAMERA is a runtime
     // permission requested only when the user taps "Scan QR".
     implementation("com.google.zxing:core:3.5.4")
-    val cameraxVersion = "1.4.1"
+    val cameraxVersion = "1.7.0"
     implementation("androidx.camera:camera-camera2:$cameraxVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
     implementation("androidx.camera:camera-view:$cameraxVersion")
@@ -155,9 +155,9 @@ dependencies {
     // regression tests need a working JSONObject/JSONArray).
     testImplementation("org.json:json:20260814")
     // Screenshot tests: Robolectric native graphics + Roborazzi.
-    testImplementation("org.robolectric:robolectric:4.14.1")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.32.2")
-    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.32.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.79.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.79.0")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("androidx.test.ext:junit:1.2.1")
 
